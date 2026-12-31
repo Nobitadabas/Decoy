@@ -1,0 +1,13 @@
+{
+  "classification": "synthetic demo data only",
+  "samples": [
+    {
+      "name": "finance-and-compliance",
+      "text": "Northstar Health expects revenue of $2,400,000 from 1,200 customers. Employee named Jordan Lee in London is preparing the GDPR review by 2026-03-15; the statutory limit is 30 days and the forecast margin is 12%."
+    },
+    {
+      "name": "contact-and-region",
+      "text": "Meridian Labs account ID ACCT-48391 has a synthetic contact sample person@example.test in postal region SW1A 1AA."
+    }
+  ]
+}

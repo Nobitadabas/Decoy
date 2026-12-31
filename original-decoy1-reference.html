@@ -1,0 +1,761 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Decoy Twin | AI Privacy Gateway</title>
+<style>
+:root {
+  --bg:#0b1020; --panel:#121a2d; --panel2:#18233a;
+  --border:#263653; --text:#e8eefb; --muted:#91a2bf;
+  --blue:#65a8ff; --cyan:#52d6d0; --green:#50d69a;
+  --yellow:#f2c66d; --red:#ff7185; --purple:#b79aff;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px Inter,system-ui,Arial,sans-serif}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer}
+.app{display:flex;min-height:100vh}
+.sidebar{width:245px;background:#0d1527;border-right:1px solid var(--border);padding:22px 14px;flex-shrink:0}
+.brand{display:flex;align-items:center;gap:11px;padding:4px 8px 25px}
+.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#3988ff,#43d4c3);display:grid;place-items:center;font-weight:900;color:#061326;font-size:18px}
+.brand h2{font-size:16px;margin:0}.brand small{color:var(--muted)}
+.nav-label{font-size:10px;letter-spacing:1.4px;color:#657895;margin:18px 10px 8px}
+.nav button{display:flex;width:100%;border:0;background:transparent;color:#a9b8d0;padding:11px 12px;border-radius:9px;text-align:left;margin:3px 0;gap:10px}
+.nav button:hover,.nav button.active{background:#1b2b47;color:white}
+.nav button.active{box-shadow:inset 3px 0 var(--blue)}
+.sidebar-bottom{margin-top:30px;padding:12px;border:1px solid var(--border);border-radius:10px;color:var(--muted);font-size:11px;line-height:1.6}
+.main{flex:1;min-width:0}
+.topbar{height:68px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 28px;background:#0e1729}
+.topbar h3{margin:0;font-size:15px}
+.top-actions{display:flex;align-items:center;gap:12px}
+.mode{background:#1a2942;color:#b9c9e3;border:1px solid var(--border);padding:8px 11px;border-radius:8px}
+.avatar{width:31px;height:31px;border-radius:50%;background:#29456c;display:grid;place-items:center}
+.content{padding:26px;max-width:1500px;margin:auto}
+.page{display:none}.page.active{display:block}
+.page-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:15px;margin-bottom:22px}
+h1{font-size:24px;margin:0 0 7px}.sub{color:var(--muted);margin:0;line-height:1.5}
+.grid{display:grid;gap:15px}
+.grid-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:13px;padding:18px;min-width:0}
+.card h3{font-size:14px;margin:0 0 14px}
+.metric{font-size:27px;font-weight:750;margin:9px 0 5px}
+.muted{color:var(--muted)}.tiny{font-size:11px;color:var(--muted)}
+.metric-note{font-size:11px;color:var(--green)}
+.btn{border:1px solid var(--border);background:#1b2b46;color:var(--text);padding:9px 13px;border-radius:8px}
+.btn:hover{filter:brightness(1.15)}
+.btn.primary{background:#286bd0;border-color:#3983eb;color:white}
+.btn.success{background:#174b3c;border-color:#26775b}
+.btn.danger{background:#4a2430;border-color:#743345}
+.btn.small{padding:6px 9px;font-size:11px}
+textarea,input,select{background:#0d1729;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:11px;width:100%;outline:none}
+textarea:focus,input:focus,select:focus{border-color:var(--blue)}
+textarea{min-height:145px;resize:vertical;line-height:1.6}
+label{display:block;color:#b7c5dc;font-size:12px;margin:12px 0 7px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.between{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tag{display:inline-block;padding:4px 8px;border-radius:20px;font-size:10px;background:#203451;color:#a9ccff}
+.tag.green{background:#173d34;color:#74e2b1}
+.tag.yellow{background:#493b20;color:#f3d38b}
+.tag.red{background:#492632;color:#ff9aa8}
+.tag.purple{background:#352b50;color:#cbb5ff}
+.notice{padding:12px 14px;border-radius:9px;background:#152c42;border:1px solid #244d6a;color:#b9d9f7;line-height:1.5;font-size:12px;margin:14px 0}
+.warning{background:#382d1b;border-color:#68502a;color:#f2d89b}
+.danger-notice{background:#3b202b;border-color:#6e3445;color:#ffc0c9}
+.result{background:#0c1628;border:1px solid var(--border);border-radius:9px;padding:13px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;min-height:70px}
+.result-row{padding:10px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:10px}
+.result-row:last-child{border:0}
+.progress{height:7px;background:#26344c;border-radius:10px;overflow:hidden;margin:9px 0}
+.progress span{display:block;height:100%;background:linear-gradient(90deg,#3988ff,#4dd8c4);border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:11px 9px;border-bottom:1px solid var(--border);vertical-align:top}
+th{color:#91a7c6;font-weight:600}
+td{color:#d3def0}
+.table-wrap{overflow-x:auto}
+.bar{height:8px;background:#26344c;border-radius:9px;overflow:hidden;min-width:80px}
+.bar span{height:100%;display:block;border-radius:9px}
+.pill{display:inline-flex;align-items:center;gap:6px;color:#b9c8df;font-size:11px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block}
+.hidden{display:none!important}
+.section-gap{margin-top:16px}
+.empty{text-align:center;color:var(--muted);padding:24px}
+.footer-note{font-size:11px;color:#7185a5;line-height:1.6;margin-top:18px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)}
+.kv span:first-child{color:var(--muted)}
+.switch{display:flex;align-items:center;gap:8px;color:#c2d0e5;font-size:12px}
+.switch input{width:auto}
+@media(max-width:1000px){.grid-4{grid-template-columns:repeat(2,1fr)}.grid-3{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:700px){.app{display:block}.sidebar{width:100%;padding:12px}.brand{padding-bottom:10px}.nav{display:flex;overflow:auto;gap:4px}.nav-label,.sidebar-bottom{display:none}.nav button{white-space:nowrap;width:auto}.topbar{padding:0 15px}.content{padding:16px}.grid-2,.grid-3,.grid-4{grid-template-columns:1fr}.page-heading{display:block}.page-heading .btn{margin-top:12px}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="sidebar">
+  <div class="brand">
+    <div class="logo">D</div>
+    <div><h2>Decoy Twin</h2><small>AI Privacy Gateway</small></div>
+  </div>
+  <div class="nav-label">EMPLOYEE WORKSPACE</div>
+  <div class="nav" id="employeeNav">
+    <button class="active" data-page="workspace">◈ &nbsp; Workspace</button>
+    <button data-page="history">◷ &nbsp; Activity History</button>
+    <button data-page="reports">▤ &nbsp; Privacy Reports</button>
+  </div>
+  <div class="nav-label">ADMINISTRATION</div>
+  <div class="nav" id="adminNav">
+    <button data-page="overview">▦ &nbsp; Admin Overview</button>
+    <button data-page="risk">◉ &nbsp; Risk Monitoring</button>
+    <button data-page="employees">♙ &nbsp; Employees</button>
+    <button data-page="policies">⚙ &nbsp; AI Tools & Policies</button>
+    <button data-page="analytics">▥ &nbsp; TwinScore Analytics</button>
+    <button data-page="audit">☷ &nbsp; Audit Logs</button>
+    <button data-page="security">⬡ &nbsp; Security Architecture</button>
+  </div>
+  <div class="sidebar-bottom">
+    <span class="dot"></span> Local prototype active<br>
+    No external AI provider connected.<br>
+    Data is held in this browser session.
+  </div>
+</aside>
+
+<main class="main">
+<header class="topbar">
+  <h3 id="topTitle">Employee Workspace</h3>
+  <div class="top-actions">
+    <select id="roleSelect" class="mode" style="width:auto" aria-label="Prototype role">
+      <option value="employee">Employee View</option>
+      <option value="admin">Admin View (Simulation)</option>
+    </select>
+    <div class="avatar">U</div>
+  </div>
+</header>
+
+<div class="content">
+
+<!-- EMPLOYEE WORKSPACE -->
+<section class="page active" id="workspace">
+  <div class="page-heading">
+    <div><h1>AI Privacy Workspace</h1><p class="sub">Inspect sensitive information, generate a fictionalised business context, and review what may leave your device.</p></div>
+    <span class="tag green">LOCAL DEMO MODE</span>
+  </div>
+  <div class="notice">
+    <b>Local privacy boundary:</b> This demonstration processes text in your browser. Raw prompts, replacement mappings and transformation keys are not sent to an external service. This is not yet a production-grade secure client.
+  </div>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>1. Enter your business prompt</h3>
+      <p class="tiny">Use fictional sample data. Avoid entering real personal, customer or confidential information.</p>
+      <textarea id="promptInput" placeholder="Example: Acme Corporation expects revenue of $2,400,000 from 1,200 customers. The finance team is reviewing the quarterly forecast."></textarea>
+      <div class="row section-gap">
+        <button class="btn small" onclick="loadExample()">Load example</button>
+        <button class="btn small" onclick="clearWorkspace()">Clear</button>
+      </div>
+      <label>Organisation-specific dictionary</label>
+      <select id="dictionarySelect">
+        <option value="default">Default organisation dictionary</option>
+        <option value="extended">Extended demo dictionary</option>
+      </select>
+      <div class="section-gap">
+        <label class="switch"><input type="checkbox" id="scaleToggle" checked> Enable scalar fictionalisation for eligible monetary values</label>
+        <label class="switch"><input type="checkbox" id="generaliseToggle" checked> Generalise regional and regulatory identifiers</label>
+      </div>
+      <button class="btn primary section-gap" style="width:100%" onclick="processPrompt()">Scan & Generate Decoy Twin</button>
+    </div>
+    <div class="card">
+      <div class="between"><h3>2. Privacy scan</h3><span class="tag" id="scanStatus">WAITING</span></div>
+      <div class="metric" id="riskScore">—</div>
+      <div class="tiny">Prototype heuristic exposure indicator</div>
+      <div class="progress"><span id="riskBar" style="width:0%"></span></div>
+      <div id="scanFindings" class="muted">Submit a prompt to see detected entities and risk indicators.</div>
+      <div class="notice warning">A heuristic score is not a guarantee of anonymity, confidentiality, or protection against re-identification.</div>
+    </div>
+  </div>
+
+  <div class="grid grid-2 section-gap">
+    <div class="card">
+      <div class="between"><h3>3. Decoy Twin output</h3><span class="tag purple">FICTIONALISED</span></div>
+      <div class="result" id="decoyOutput">Your transformed business context will appear here.</div>
+      <div class="row section-gap">
+        <button class="btn small" onclick="copyOutput()">Copy decoy context</button>
+        <button class="btn small" onclick="downloadOutput()">Export output</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>4. Local transformation summary</h3>
+      <div id="transformSummary" class="muted">No transformation performed yet.</div>
+      <div class="notice">Original values and reversible mappings are intentionally excluded from the simulated external payload.</div>
+    </div>
+  </div>
+
+  <div class="card section-gap">
+    <div class="between"><h3>5. External payload preview</h3><span class="tag green">APPROVED CONTEXT ONLY</span></div>
+    <p class="tiny">This preview represents the kind of tokenised context that could be sent to an approved AI provider after server-side policy enforcement. Nothing is actually transmitted.</p>
+    <div class="result" id="payloadPreview">No approved payload available.</div>
+    <div class="row section-gap">
+      <button class="btn small" onclick="simulateAttacker()">Run independent attacker simulation</button>
+      <button class="btn small" onclick="runRegeneration()">Regenerate decoy</button>
+    </div>
+    <div id="attackerResult" class="section-gap muted">Attacker evaluation has not been run.</div>
+  </div>
+</section>
+
+<!-- HISTORY -->
+<section class="page" id="history">
+  <div class="page-heading"><div><h1>Activity History</h1><p class="sub">Local session metadata. Raw prompt text is not retained in this activity list.</p></div></div>
+  <div class="card">
+    <div class="between"><h3>Recent privacy operations</h3><button class="btn small" onclick="clearHistory()">Clear history</button></div>
+    <div class="table-wrap"><table><thead><tr><th>Time</th><th>Operation ID</th><th>Detected entities</th><th>Risk indicator</th><th>Status</th></tr></thead><tbody id="historyTable"><tr><td colspan="5" class="empty">No activity yet.</td></tr></tbody></table></div>
+  </div>
+</section>
+
+<!-- REPORTS -->
+<section class="page" id="reports">
+  <div class="page-heading"><div><h1>Privacy Reports</h1><p class="sub">Review the latest local evaluation and its limitations.</p></div><button class="btn" onclick="downloadReport()">Export report</button></div>
+  <div class="grid grid-3">
+    <div class="card"><div class="tiny">Latest risk indicator</div><div class="metric" id="reportRisk">—</div></div>
+    <div class="card"><div class="tiny">Detected entities</div><div class="metric" id="reportEntities">0</div></div>
+    <div class="card"><div class="tiny">Transformations</div><div class="metric" id="reportTransforms">0</div></div>
+  </div>
+  <div class="card section-gap"><h3>Evaluation interpretation</h3><div id="reportInterpretation" class="muted">Run a scan to generate a report.</div></div>
+  <div class="notice warning">Report scores are prototype estimates from configured rules. They are not independently validated privacy measurements.</div>
+</section>
+
+<!-- ADMIN OVERVIEW -->
+<section class="page" id="overview">
+  <div class="page-heading"><div><h1>Admin Overview</h1><p class="sub">Organisation-level operational overview using privacy-safe simulated metadata.</p></div><span class="tag yellow">SIMULATED ADMIN ROLE</span></div>
+  <div class="grid grid-4">
+    <div class="card"><div class="tiny">Privacy operations</div><div class="metric" id="adminOps">0</div><div class="metric-note">This browser session</div></div>
+    <div class="card"><div class="tiny">Entities detected</div><div class="metric" id="adminEntities">0</div></div>
+    <div class="card"><div class="tiny">Human reviews pending</div><div class="metric" id="pendingReviews">0</div></div>
+    <div class="card"><div class="tiny">Blocked operations</div><div class="metric" id="blockedOps">0</div></div>
+  </div>
+  <div class="grid grid-2 section-gap">
+    <div class="card"><h3>Privacy operation activity</h3><div id="activityChart" class="muted">No activity data.</div></div>
+    <div class="card"><h3>System trust boundary</h3>
+      <div class="result">LOCAL CLIENT PLANE
+ ├─ Raw prompt
+ ├─ Presidio + custom scanner
+ ├─ Encrypted mapping store (planned)
+ └─ Scalar transformation key (local only)
+          │
+          ▼
+ APPROVED TOKENISED CONTEXT
+          │
+          ▼
+ SEMI-TRUSTED EXTERNAL PLANE
+ ├─ Approved AI provider
+ └─ Validated retrieval results</div>
+    </div>
+  </div>
+  <div class="notice warning">The current role switch is only a user-interface simulation. It does not implement backend authorisation or protect APIs.</div>
+</section>
+
+<!-- RISK -->
+<section class="page" id="risk">
+  <div class="page-heading"><div><h1>Risk Monitoring</h1><p class="sub">Inspect privacy exposure categories and simulated red-team evaluation.</p></div></div>
+  <div class="grid grid-2">
+    <div class="card"><h3>Risk categories</h3><div id="riskCategories"><div class="empty">No scan data available.</div></div></div>
+    <div class="card"><h3>Red-team evaluation</h3>
+      <p class="muted">An attacker should be configured independently from the generator. This frontend simulation uses simple pattern checks and is not a real adversarial test.</p>
+      <button class="btn primary" onclick="simulateAttacker()">Run heuristic evaluation</button>
+      <div id="adminAttacker" class="section-gap muted">No evaluation yet.</div>
+    </div>
+  </div>
+  <div class="card section-gap"><h3>Tenant-level disclosure accumulation</h3>
+    <p class="muted">Separate employee disclosures can combine to reveal an organisation's identity or confidential facts. A production system must test cumulative disclosures across users and sessions.</p>
+    <div class="result" id="tenantResult">No cross-user tenant-level test has been executed. This demo does not simulate multiple independently authenticated users.</div>
+    <button class="btn small section-gap" onclick="runTenantCheck()">Run illustrative tenant check</button>
+  </div>
+</section>
+
+<!-- EMPLOYEES -->
+<section class="page" id="employees">
+  <div class="page-heading"><div><h1>Employees & Access</h1><p class="sub">Example role matrix. These permissions are descriptive only in this frontend.</p></div></div>
+  <div class="card">
+    <div class="table-wrap"><table><thead><tr><th>Role</th><th>Permitted access</th><th>Raw prompt access</th><th>Implementation status</th></tr></thead><tbody>
+      <tr><td>Employee</td><td>Submit prompts, view own results</td><td>No external raw prompt access</td><td><span class="tag yellow">Prototype</span></td></tr>
+      <tr><td>Security Analyst</td><td>View sanitised metadata, risk reports</td><td><span class="tag green">Denied by design</span></td><td><span class="tag yellow">Backend pending</span></td></tr>
+      <tr><td>Administrator</td><td>Manage policies, users and audit metadata</td><td><span class="tag green">Denied by design</span></td><td><span class="tag yellow">Backend pending</span></td></tr>
+      <tr><td>Reviewer</td><td>Review approved escalated cases</td><td>Only minimum necessary access</td><td><span class="tag yellow">Workflow demo</span></td></tr>
+    </tbody></table></div>
+  </div>
+  <div class="notice danger-notice">Production requirement: enforce RBAC on every backend endpoint and database query. Hiding interface elements is not access control. Security Analysts and Administrators must not receive raw originals through API responses.</div>
+</section>
+
+<!-- POLICIES -->
+<section class="page" id="policies">
+  <div class="page-heading"><div><h1>AI Tools & Policies</h1><p class="sub">Manage the prototype's organisation-specific dictionary and external-tool policy settings.</p></div></div>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>Organisation-specific entity dictionary</h3>
+      <p class="tiny">Add terms that the scanner should recognise. In production, dictionary changes must be authenticated, versioned, reviewed and tested.</p>
+      <label>New organisation term</label><input id="newTerm" placeholder="e.g. Project Falcon">
+      <label>Replacement token</label><input id="newToken" placeholder="e.g. [PROJECT_1]">
+      <button class="btn primary section-gap" onclick="addDictionaryTerm()">Add dictionary entry</button>
+      <div class="section-gap" id="dictionaryList"></div>
+    </div>
+    <div class="card">
+      <h3>External AI and retrieval policies</h3>
+      <div class="kv"><span>AI provider</span><span>Nebius (planned integration)</span></div>
+      <div class="kv"><span>Raw prompt forwarding</span><span class="tag green">Prohibited</span></div>
+      <div class="kv"><span>Mapping/key forwarding</span><span class="tag green">Prohibited</span></div>
+      <div class="kv"><span>Retrieval provider</span><span>Tavily (planned integration)</span></div>
+      <div class="kv"><span>Domain allowlist</span><span class="tag yellow">Configuration required</span></div>
+      <div class="kv"><span>Retrieved content</span><span>Must be structured and instruction-free</span></div>
+      <div class="notice warning">Production Tavily integration must restrict retrieval to approved official domains, validate returned data against a schema, and treat retrieved text as untrusted data—not executable instructions.</div>
+    </div>
+  </div>
+  <div class="card section-gap">
+    <h3>Illustrative approved retrieval domains</h3>
+    <p class="tiny">Example allowlist only; not connected to Tavily.</p>
+    <div class="row"><span class="tag">rbi.org.in</span><span class="tag">sebi.gov.in</span><span class="tag">mca.gov.in</span><span class="tag">incometax.gov.in</span></div>
+  </div>
+</section>
+
+<!-- ANALYTICS -->
+<section class="page" id="analytics">
+  <div class="page-heading"><div><h1>TwinScore Analytics</h1><p class="sub">A prototype reporting view. Do not interpret this score as a formal anonymity guarantee.</p></div></div>
+  <div class="grid grid-3">
+    <div class="card"><div class="tiny">Latest TwinScore estimate</div><div class="metric" id="twinScore">—</div></div>
+    <div class="card"><div class="tiny">Configured checks</div><div class="metric">12</div></div>
+    <div class="card"><div class="tiny">Live-model evaluations</div><div class="metric">0</div><div class="tiny">Not connected</div></div>
+  </div>
+  <div class="card section-gap">
+    <h3>Evaluation status separation</h3>
+    <div class="result-row"><span>Mock / deterministic tests</span><span class="tag yellow">Prototype only</span></div>
+    <div class="result-row"><span>Live-model privacy evaluations</span><span class="tag red">Not performed</span></div>
+    <div class="result-row"><span>Independent attacker validation</span><span class="tag red">Not performed</span></div>
+    <div class="result-row"><span>Cross-user disclosure testing</span><span class="tag red">Not performed</span></div>
+    <div class="notice">Deterministic mock tests and live-model tests must use separate datasets and separate reporting. A mock test does not establish real-world model privacy performance.</div>
+  </div>
+  <div class="card section-gap"><h3>Required reporting statement</h3><p>Passed configured red-team heuristic checks (prototype estimate).</p><p class="tiny">Use this wording only when the configured checks actually pass. A failed attacker guess must never be equated with anonymity or guaranteed confidentiality.</p></div>
+</section>
+
+<!-- AUDIT -->
+<section class="page" id="audit">
+  <div class="page-heading"><div><h1>Audit Logs</h1><p class="sub">Metadata-only operation log for this browser session.</p></div><button class="btn" onclick="downloadAudit()">Export audit metadata</button></div>
+  <div class="card">
+    <div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>Event</th><th>Reference</th><th>Details</th></tr></thead><tbody id="auditTable"><tr><td colspan="4" class="empty">No events yet.</td></tr></tbody></table></div>
+  </div>
+  <div class="notice warning">A production audit log should be append-only or tamper-evident, access-controlled, timestamped, and designed to avoid recording raw prompts, reversible mappings or secrets.</div>
+</section>
+
+<!-- SECURITY -->
+<section class="page" id="security">
+  <div class="page-heading"><div><h1>Security Architecture</h1><p class="sub">Implementation requirements, trust boundaries, threat assumptions and known limitations.</p></div></div>
+  <div class="grid grid-2">
+    <div class="card"><h3>Local Client Plane</h3>
+      <ul class="muted">
+        <li>Raw prompt ingestion</li><li>Presidio and custom dictionary scanner</li>
+        <li>Regional and regulatory quasi-identifier detection</li>
+        <li>Encrypted mapping store</li><li>Scalar transformation key</li>
+        <li>Local restoration of original values</li>
+      </ul>
+      <span class="tag green">Must remain local</span>
+    </div>
+    <div class="card"><h3>Semi-Trusted External Plane</h3>
+      <ul class="muted">
+        <li>Approved tokenised context only</li><li>Approved AI provider request</li>
+        <li>Validated retrieval output</li><li>Structured response handling</li>
+        <li>Residual leakage monitoring</li>
+      </ul>
+      <span class="tag yellow">External trust boundary</span>
+    </div>
+  </div>
+  <div class="card section-gap">
+    <h3>Security acceptance checklist</h3>
+    <div id="acceptanceList"></div>
+    <p class="tiny">These are requirements, not claims that the prototype has passed them.</p>
+  </div>
+  <div class="grid grid-2 section-gap">
+    <div class="card"><h3>Threat assumptions</h3><ul class="muted">
+      <li>External AI providers are semi-trusted and may retain or process submitted context.</li>
+      <li>Attackers may possess public information and auxiliary datasets.</li>
+      <li>Multiple employees may disclose individually harmless facts that combine into sensitive information.</li>
+      <li>Entity detection can miss context-dependent and previously unseen identifiers.</li>
+      <li>Retrieved documents may contain misleading or adversarial instructions.</li>
+    </ul></div>
+    <div class="card"><h3>Known limitations</h3><ul class="muted">
+      <li>This prototype has no production authentication or backend RBAC.</li>
+      <li>Browser memory is not a secure encrypted mapping vault.</li>
+      <li>Pattern-based detection is not equivalent to Presidio.</li>
+      <li>Scalar transformation can distort meaning if applied to unsuitable values.</li>
+      <li>No live Nebius, Tavily or external model testing has been performed.</li>
+    </ul></div>
+  </div>
+  <div class="card section-gap">
+    <h3>Three-failure regeneration policy</h3>
+    <p class="muted">After three unsuccessful regeneration attempts, the workflow must block automatic forwarding and create a human-review case.</p>
+    <div class="result" id="reviewStatus">No blocked operation.</div>
+    <button class="btn small section-gap" onclick="testThreeFailures()">Test three failed attempts</button>
+    <button class="btn small success section-gap" onclick="resolveReview()">Resolve human review</button>
+  </div>
+</section>
+
+</div>
+</main>
+</div>
+
+<script>
+/* ============================================================
+   DECOY TWIN — LOCAL FRONTEND PROTOTYPE
+   No external network calls. No real authentication.
+   ============================================================ */
+
+const state = {
+  history: [],
+  audit: [],
+  dictionary: [
+    {term:"Acme Corporation", token:"[ORG_1]"},
+    {term:"Acme Corp", token:"[ORG_1]"},
+    {term:"Project Falcon", token:"[PROJECT_1]"},
+    {term:"John Smith", token:"[PERSON_1]"},
+    {term:"Jane Doe", token:"[PERSON_2]"},
+    {term:"customer", token:"[CUSTOMER_GROUP]"}
+  ],
+  current:null,
+  blocked:0,
+  pending:0,
+  regenerationFailures:0,
+  reviewOpen:false,
+  attacker:null
+};
+
+const acceptanceChecks = [
+"Raw prompts and reversible mappings never leave the local client plane.",
+"Nebius receives only approved tokenised context; residual leakage is documented.",
+"Coupled monetary values retain mathematical relationships after scaling.",
+"Attacker is independently configured from the generator.",
+"Regional and regulatory quasi-identifiers are detected and generalised.",
+"Cross-user tenant-level disclosure accumulation is tested.",
+"Mock and live-model results are stored and displayed separately.",
+"Organisation-specific entity dictionaries are editable and tested.",
+"Tavily uses an official-domain allowlist and validated instruction-free structured data.",
+"Backend RBAC prevents privileged users from accessing raw prompts.",
+"Three failed regeneration attempts trigger a clear block and functioning human review.",
+"Both security documents contain threat assumptions and limitations."
+];
+
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function now(){return new Date().toLocaleString();}
+function id(){return "DT-"+Math.random().toString(36).slice(2,8).toUpperCase();}
+function audit(event,details){
+  state.audit.unshift({time:now(),event,ref:id(),details});
+  renderAudit();
+}
+function navigate(page){
+  document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+  document.getElementById(page).classList.add("active");
+  document.querySelectorAll(".nav button").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
+  const names={
+    workspace:"Employee Workspace",history:"Activity History",reports:"Privacy Reports",
+    overview:"Admin Overview",risk:"Risk Monitoring",employees:"Employees",
+    policies:"AI Tools & Policies",analytics:"TwinScore Analytics",audit:"Audit Logs",
+    security:"Security Architecture"
+  };
+  document.getElementById("topTitle").textContent=names[page];
+}
+document.querySelectorAll(".nav button").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
+
+document.getElementById("roleSelect").addEventListener("change",e=>{
+  const admin=e.target.value==="admin";
+  document.getElementById("employeeNav").classList.toggle("hidden",admin);
+  document.getElementById("adminNav").classList.toggle("hidden",!admin);
+  navigate(admin?"overview":"workspace");
+  audit("Prototype role changed",admin?"Admin view selected":"Employee view selected");
+});
+
+function loadExample(){
+  document.getElementById("promptInput").value=
+  "Acme Corporation expects revenue of $2,400,000 from 1,200 customers. The Delhi finance team is reviewing a quarterly forecast. Project Falcon has a planned launch in March 2027.";
+}
+function clearWorkspace(){
+  document.getElementById("promptInput").value="";
+  document.getElementById("decoyOutput").textContent="Your transformed business context will appear here.";
+  document.getElementById("payloadPreview").textContent="No approved payload available.";
+  document.getElementById("scanFindings").textContent="Submit a prompt to see detected entities and risk indicators.";
+  document.getElementById("transformSummary").textContent="No transformation performed yet.";
+  document.getElementById("riskScore").textContent="—";
+  document.getElementById("riskBar").style.width="0%";
+  document.getElementById("scanStatus").textContent="WAITING";
+  document.getElementById("attackerResult").textContent="Attacker evaluation has not been run.";
+}
+function findEntities(text){
+  const found=[];
+  const dict=state.dictionary.slice();
+  if(document.getElementById("dictionarySelect").value==="extended"){
+    dict.push({term:"Delhi",token:"[REGION_1]"});
+    dict.push({term:"Mumbai",token:"[REGION_2]"});
+  }
+  dict.forEach(d=>{
+    const escaped=d.term.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    const re=new RegExp(escaped,"gi");
+    if(re.test(text)) found.push({term:d.term,token:d.token,type:"Organisation dictionary"});
+  });
+  const patterns=[
+    {type:"Email",re:/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,token:"[EMAIL]"},
+    {type:"Phone",re:/\b(?:\+91[- ]?)?[6-9]\d{9}\b/g,token:"[PHONE]"},
+    {type:"PAN-like identifier",re:/\b[A-Z]{5}\d{4}[A-Z]\b/g,token:"[TAX_ID]"},
+    {type:"Date",re:/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g,token:"[DATE]"},
+    {type:"Monetary value",re:/(?:₹|INR|USD|\$)\s?[\d,]+(?:\.\d+)?\s?(?:crore|lakh|million|billion)?/gi,token:"[MONEY]"},
+    {type:"Person-like name",re:/\b(?:Mr|Ms|Mrs|Dr)\.?\s+[A-Z][a-z]+\s+[A-Z][a-z]+\b/g,token:"[PERSON]"},
+    {type:"Regional identifier",re:/\b(?:Delhi|Mumbai|Bengaluru|Chennai|Hyderabad|Pune)\b/gi,token:"[REGION]"},
+    {type:"Regulatory identifier",re:/\b(?:GSTIN|CIN|SEBI registration|RBI licence)\b/gi,token:"[REGULATORY_REF]"}
+  ];
+  patterns.forEach(p=>{
+    let m;
+    while((m=p.re.exec(text))!==null){
+      if(!found.some(x=>x.term.toLowerCase()===m[0].toLowerCase()))
+        found.push({term:m[0],token:p.token,type:p.type});
+    }
+  });
+  return found;
+}
+function replaceEntities(text,entities){
+  let output=text;
+  const sorted=[...entities].sort((a,b)=>b.term.length-a.term.length);
+  sorted.forEach((e,i)=>{
+    const escaped=e.term.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    output=output.replace(new RegExp(escaped,"gi"),e.token);
+  });
+  return output;
+}
+function monetaryMatches(text){
+  const re=/(₹|INR|\$|USD)\s?([\d,]+(?:\.\d+)?)(\s?(?:crore|lakh|million|billion)?)/gi;
+  return [...text.matchAll(re)];
+}
+function transformMoney(text,enabled){
+  if(!enabled)return {text,summary:[],factor:1};
+  // One deterministic shared scalar for coupled monetary values.
+  // This is fictionalisation, NOT currency conversion.
+  const factor=0.73;
+  const summary=[];
+  const re=/(₹|INR|\$|USD)\s?([\d,]+(?:\.\d+)?)(\s?(?:crore|lakh|million|billion)?)/gi;
+  const output=text.replace(re,(whole,currency,number,unit)=>{
+    const original=Number(number.replace(/,/g,""));
+    const scaled=Math.round(original*factor*100)/100;
+    summary.push({currency,original,scaled,unit:unit||""});
+    return currency+" "+scaled.toLocaleString("en-IN")+(unit||"");
+  });
+  return {text:output,summary,factor};
+}
+function processPrompt(){
+  const raw=document.getElementById("promptInput").value.trim();
+  if(!raw){alert("Enter a sample prompt first.");return;}
+  const entities=findEntities(raw);
+  let sanitised=replaceEntities(raw,entities);
+  const money=transformMoney(sanitised,document.getElementById("scaleToggle").checked);
+  sanitised=money.text;
+
+  // Generalisation is intentionally applied to quasi-identifiers.
+  if(document.getElementById("generaliseToggle").checked){
+    sanitised=sanitised.replace(/\bDelhi\b/gi,"[REGION]");
+    sanitised=sanitised.replace(/\bMumbai\b/gi,"[REGION]");
+    sanitised=sanitised.replace(/\bBengaluru\b/gi,"[REGION]");
+    sanitised=sanitised.replace(/\bChennai\b/gi,"[REGION]");
+    sanitised=sanitised.replace(/\bHyderabad\b/gi,"[REGION]");
+    sanitised=sanitised.replace(/\bPune\b/gi,"[REGION]");
+  }
+
+  const risk=Math.min(98,Math.max(5,entities.length*13+(raw.length>300?10:0)));
+  const op=id();
+  state.current={op,risk,entities:entities.length,transforms:entities.length+money.summary.length,output:sanitised,created:now()};
+  state.history.unshift({time:now(),op,entities:entities.length,risk,status:"Processed"});
+  state.history=state.history.slice(0,50);
+  audit("Privacy scan completed",entities.length+" detected entities; metadata only");
+  renderWorkspace(entities,money,risk,sanitised);
+  renderAll();
+}
+function renderWorkspace(entities,money,risk,output){
+  document.getElementById("riskScore").textContent=risk+"/100";
+  document.getElementById("riskBar").style.width=risk+"%";
+  document.getElementById("scanStatus").textContent="COMPLETED";
+  document.getElementById("scanFindings").innerHTML=
+    `<div class="result-row"><span>Detected entities</span><b>${entities.length}</b></div>`+
+    `<div class="result-row"><span>Monetary values</span><b>${money.summary.length}</b></div>`+
+    `<div class="result-row"><span>Detection approach</span><b>Local heuristics</b></div>`+
+    `<div class="result-row"><span>External transmission</span><b class="tag green">None</b></div>`+
+    (entities.length?entities.map(e=>`<div class="result-row"><span>${escapeHtml(e.type)}</span><span class="tag">${escapeHtml(e.token)}</span></div>`).join(""):"<p>No configured patterns matched. This does not mean the prompt contains no sensitive information.</p>");
+  document.getElementById("decoyOutput").textContent=output;
+  document.getElementById("payloadPreview").textContent=JSON.stringify({
+    operation_id:state.current.op,
+    context:output,
+    entity_count:entities.length,
+    policy:"approved-tokenised-context-only",
+    raw_prompt_included:false,
+    reversible_mapping_included:false,
+    scalar_key_included:false,
+    external_transmission:false
+  },null,2);
+  document.getElementById("transformSummary").innerHTML=
+    `<div class="result-row"><span>Entity replacements</span><b>${entities.length}</b></div>`+
+    `<div class="result-row"><span>Scalar operations</span><b>${money.summary.length}</b></div>`+
+    `<div class="result-row"><span>Shared scalar</span><b>${money.summary.length?"0.73":"Not applied"}</b></div>`+
+    `<div class="result-row"><span>Mapping store</span><b>Not persisted</b></div>`+
+    `<p class="tiny">The scalar is a fictionalisation factor, not a currency conversion rate. Percentages, dates, statutory thresholds and unit counts are not scaled by this demo.</p>`;
+  document.getElementById("attackerResult").textContent="Run the independent attacker simulation to evaluate this output.";
+  document.getElementById("reportRisk").textContent=risk+"/100";
+  document.getElementById("reportEntities").textContent=entities.length;
+  document.getElementById("reportTransforms").textContent=state.current.transforms;
+  document.getElementById("reportInterpretation").textContent=
+    risk<30?"Low configured heuristic exposure indicator. This is not proof of anonymity.":
+    risk<65?"Moderate configured heuristic exposure indicator. Review residual identifiers and contextual clues.":
+    "Elevated configured heuristic exposure indicator. Review and generalise the context before any external use.";
+}
+function simulateAttacker(){
+  if(!state.current){alert("Run a privacy scan first.");return;}
+  const output=state.current.output;
+  const clues=[];
+  if(/\bDelhi\b|\bMumbai\b|\bBengaluru\b/i.test(output))clues.push("Specific city reference remains");
+  if(/\b\d{4,}\b/.test(output))clues.push("Potentially identifying numeric sequence remains");
+  if(/\bMarch 2027\b|\bQ[1-4]\b/i.test(output))clues.push("Time-period clue remains");
+  if(/\[ORG_\d+\]/.test(output))clues.push("Organisation token is visible");
+  const passed=clues.length===0;
+  state.attacker={passed,clues};
+  const message=passed?
+    "Passed configured red-team heuristic checks (prototype estimate). This does not establish anonymity or guaranteed confidentiality.":
+    "Heuristic review identified residual clues: "+clues.join("; ")+".";
+  document.getElementById("attackerResult").textContent=message;
+  document.getElementById("adminAttacker").textContent=message;
+  audit("Attacker heuristic executed","Result: "+(passed?"configured checks passed":"residual clues identified"));
+}
+function runRegeneration(){
+  if(!state.current){alert("Run a scan first.");return;}
+  state.regenerationFailures++;
+  if(state.regenerationFailures>=3){
+    state.blocked++;
+    state.pending++;
+    state.reviewOpen=true;
+    document.getElementById("reviewStatus").textContent=
+      "BLOCKED: Three regeneration attempts reached. Automatic forwarding must stop. Human review required. Reference: "+id();
+    audit("Automatic regeneration blocked","Three failed attempts; human review required");
+    renderAll();
+    alert("Three attempts reached. The operation is blocked and a human-review case has been opened.");
+  }else{
+    audit("Regeneration attempt","Attempt "+state.regenerationFailures+" of 3");
+    alert("Regeneration attempt "+state.regenerationFailures+" of 3. In this demo, attempts are counted for workflow testing.");
+  }
+}
+function testThreeFailures(){
+  state.regenerationFailures=0;
+  runRegeneration();runRegeneration();runRegeneration();
+}
+function resolveReview(){
+  if(!state.reviewOpen){alert("There is no open human-review case.");return;}
+  state.reviewOpen=false;
+  state.pending=Math.max(0,state.pending-1);
+  state.regenerationFailures=0;
+  document.getElementById("reviewStatus").textContent="Human review marked as resolved in this local demonstration. No external request was sent.";
+  audit("Human review resolved","Local prototype action");
+  renderAll();
+}
+function runTenantCheck(){
+  document.getElementById("tenantResult").textContent=
+  "Illustrative check: this browser session does not contain independently authenticated employee disclosures. A production test must aggregate separately submitted metadata across users, identify combinations that expose tenant identity or confidential facts, and test mitigations such as disclosure budgets, generalisation and tenant-level policy controls. No tenant-level safety claim can be made from this demo.";
+  audit("Tenant-level test requested","Illustrative limitation message displayed");
+}
+function addDictionaryTerm(){
+  const term=document.getElementById("newTerm").value.trim();
+  const token=document.getElementById("newToken").value.trim();
+  if(!term||!token){alert("Enter both a term and replacement token.");return;}
+  if(state.dictionary.some(x=>x.term.toLowerCase()===term.toLowerCase())){alert("That term already exists.");return;}
+  state.dictionary.push({term,token});
+  document.getElementById("newTerm").value="";
+  document.getElementById("newToken").value="";
+  renderDictionary();
+  audit("Dictionary entry added","Term count: "+state.dictionary.length+"; term value excluded from audit");
+}
+function renderDictionary(){
+  document.getElementById("dictionaryList").innerHTML=state.dictionary.map((d,i)=>
+    `<div class="result-row"><span>${escapeHtml(d.term)}</span><span class="row"><span class="tag">${escapeHtml(d.token)}</span><button class="btn small danger" onclick="removeDictionary(${i})">Remove</button></span></div>`
+  ).join("");
+}
+function removeDictionary(i){
+  state.dictionary.splice(i,1);renderDictionary();audit("Dictionary entry removed","Entry index "+i);
+}
+function renderHistory(){
+  document.getElementById("historyTable").innerHTML=state.history.length?state.history.map(h=>
+    `<tr><td>${escapeHtml(h.time)}</td><td>${escapeHtml(h.op)}</td><td>${h.entities}</td><td>${h.risk}/100</td><td><span class="tag green">${h.status}</span></td></tr>`
+  ).join(""):'<tr><td colspan="5" class="empty">No activity yet.</td></tr>';
+}
+function renderAudit(){
+  document.getElementById("auditTable").innerHTML=state.audit.length?state.audit.map(a=>
+    `<tr><td>${escapeHtml(a.time)}</td><td>${escapeHtml(a.event)}</td><td>${escapeHtml(a.ref)}</td><td>${escapeHtml(a.details)}</td></tr>`
+  ).join(""):'<tr><td colspan="4" class="empty">No events yet.</td></tr>';
+}
+function renderRiskCategories(){
+  if(!state.current){document.getElementById("riskCategories").innerHTML='<div class="empty">No scan data available.</div>';return;}
+  const categories=[
+    ["Entity exposure",Math.min(100,state.current.entities*15)],
+    ["Contextual linkage",Math.min(100,state.current.risk)],
+    ["Residual identifier risk",Math.min(100,state.current.risk*0.7)]
+  ];
+  document.getElementById("riskCategories").innerHTML=categories.map(([n,v])=>
+    `<div class="result-row"><span>${n}</span><b>${Math.round(v)}%</b></div><div class="progress"><span style="width:${v}%"></span></div>`
+  ).join("");
+}
+function renderOverview(){
+  const entities=state.history.reduce((s,h)=>s+h.entities,0);
+  document.getElementById("adminOps").textContent=state.history.length;
+  document.getElementById("adminEntities").textContent=entities;
+  document.getElementById("pendingReviews").textContent=state.pending;
+  document.getElementById("blockedOps").textContent=state.blocked;
+  document.getElementById("activityChart").innerHTML=state.history.length?
+    state.history.slice(0,7).map(h=>`<div class="result-row"><span>${escapeHtml(h.time)}</span><b>${h.entities} entities</b></div>`).join(""):"No activity data.";
+  document.getElementById("twinScore").textContent=state.current?(100-state.current.risk)+"/100":"—";
+}
+function renderAcceptance(){
+  document.getElementById("acceptanceList").innerHTML=acceptanceChecks.map((c,i)=>
+    `<div class="result-row"><span>${i+1}. ${escapeHtml(c)}</span><span class="tag yellow">Not verified</span></div>`
+  ).join("");
+}
+function renderAll(){
+  renderHistory();renderAudit();renderRiskCategories();renderOverview();
+}
+function clearHistory(){
+  if(!confirm("Clear local activity history?"))return;
+  state.history=[];renderAll();audit("Activity history cleared","Local metadata only");
+}
+function copyOutput(){
+  const text=document.getElementById("decoyOutput").textContent;
+  if(!text||text.startsWith("Your transformed"))return alert("No output to copy.");
+  navigator.clipboard?.writeText(text).then(()=>alert("Copied.")).catch(()=>alert("Clipboard access unavailable."));
+}
+function downloadText(filename,text){
+  const blob=new Blob([text],{type:"text/plain;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");a.href=url;a.download=filename;a.click();
+  URL.revokeObjectURL(url);
+}
+function downloadOutput(){
+  downloadText("decoy-twin-output.txt",document.getElementById("decoyOutput").textContent);
+}
+function downloadReport(){
+  const report={
+    product:"Decoy Twin",
+    mode:"Local frontend prototype",
+    generated_at:now(),
+    latest_operation:state.current,
+    attacker_evaluation:state.attacker,
+    warning:"Prototype heuristic estimates are not guarantees of anonymity or confidentiality.",
+    live_model_evaluation:"Not performed"
+  };
+  downloadText("decoy-twin-privacy-report.json",JSON.stringify(report,null,2));
+}
+function downloadAudit(){
+  downloadText("decoy-twin-audit-metadata.json",JSON.stringify(state.audit,null,2));
+}
+
+// Initialisation
+renderDictionary();
+renderAcceptance();
+renderAll();
+audit("Prototype started","Local browser session; no external services connected");
+</script>
+</body>
+</html>
