@@ -94,7 +94,6 @@
   function transform(text, options={}) {
     const entities=detect(text,options.dictionary||'default',options.customTerms||[]);
     const scalar=options.scaleMoney===false?1:scalarFor(text);
-    // Money is fictionalized into opaque local markers before any entity replacement.
     const tokenForMoney=typeof options.tokenForMoney==='function'?options.tokenForMoney:null;
     const scaled=options.scaleMoney===false&&!tokenForMoney?{text,slots:[]}:scaleMoney(text,options.scaleMoney===false?1:scalar,tokenForMoney);
     const adjusted=detect(scaled.text,options.dictionary||'default',options.customTerms||[]);
