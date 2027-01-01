@@ -150,8 +150,17 @@
       priority: 90
     },
     {
+      type: 'CONTEXTUAL_PERSON',
+      source: '\\b(?:Employee|Customer|Patient|Supplier|Manager|Contractor|Client|User|Applicant|Candidate|Partner|Vendor)\\s+(?!named|called)([A-Z][A-Za-z\'’-]*(?:\\s+[A-Z][A-Za-z\'’-]*){0,2})\\b(?![\\s]*(?:ID|NO\\.?|NUMBER|CARD|CODE)\\b)',
+      flags: 'gi',
+      sensitivity: 'high',
+      action: 'pseudonymize',
+      confidence: 0.76,
+      priority: 89
+    },
+    {
       type: 'PERSON',
-      source: '\\b(?:Mr|Ms|Mrs|Dr|Prof)\\.?\\s+([A-Z][A-Za-z\'’-]*(?:\\s+[A-Z][A-Za-z\'’-]*){0,2})\\b|\\b(?:Employee|Customer|Patient|Supplier|Manager|Contractor|Client|User|Applicant|Candidate|Partner|Vendor)\\s+([A-Z][A-Za-z\'’-]*(?:\\s+[A-Z][A-Za-z\'’-]*){0,2})\\b(?![\\s]*(?:ID|NO\\.?|NUMBER|CARD|CODE)\\b)',
+      source: '\\b(?:Mr|Ms|Mrs|Dr|Prof)\\.?\\s+([A-Z][A-Za-z\'’-]*(?:\\s+[A-Z][A-Za-z\'’-]*){0,2})\\b',
       flags: 'gi',
       sensitivity: 'high',
       action: 'pseudonymize',
@@ -314,7 +323,7 @@
     if (named) return named[1];
     const titled = raw.match(/\b(?:Mr|Ms|Mrs|Dr|Prof)\.?\s+([A-Z][A-Za-z'’-]*(?:\s+[A-Z][A-Za-z'’-]*){0,2})/);
     if (titled) return titled[1];
-    const role = raw.match(/\b(?:Employee|Customer|Patient|Supplier|Manager|Contractor|Client|User|Applicant|Candidate|Partner|Vendor)\s+([A-Z][A-Za-z'’-]*(?:\s+[A-Z][A-Za-z'’-]*){0,2})/);
+    const role = raw.match(/\b(?:Employee|Customer|Patient|Supplier|Manager|Contractor|Client|User|Applicant|Candidate|Partner|Vendor)\s+([A-Z][A-Za-z'’-]*(?:\s+[A-Z][A-Za-z'’-]*){0,2})/i);
     return role ? role[1] : null;
   }
 
