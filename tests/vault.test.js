@@ -80,8 +80,8 @@ test('vault rejects unknown or malformed tokens before changing the response', a
 test('vault expires and deletes collections, and logout deletes user key material', async () => {
   const requestId = '9a6c6312-3f8f-4f78-9dbc-82bd8d1a55bc';
   const token = `[PERSON_${requestId.replaceAll('-', '').toUpperCase()}_001]`;
-  await Vault.storeCollection(requestContext(requestId), [{ token, type: 'PERSON', original: 'Jordan Lee' }], Date.now() + 1);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await Vault.storeCollection(requestContext(requestId), [{ token, type: 'PERSON', original: 'Jordan Lee' }], Date.now() + 100);
+  await new Promise(resolve => setTimeout(resolve, 150));
   await assert.rejects(Vault.restoreResponse(token, restoreAuthorization(requestId)), /expired/);
   await Vault.storeCollection(requestContext('11111111-2222-4333-8444-555555555555'), [{ token: `[PERSON_${'11111111222243338444555555555555'}_001]`, type: 'PERSON', original: 'Jordan Lee' }]);
   await Vault.clearCurrentUser();
@@ -98,3 +98,4 @@ test('vault rejects roles without restoration permission', async () => {
     /cannot access restoration/
   );
 });
+

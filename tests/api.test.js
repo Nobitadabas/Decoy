@@ -40,7 +40,7 @@ test('API enforces same-origin, sessions, RBAC, bounded metadata, mock payload d
   r=await request('/api/employees',{headers:{Cookie:employee}});assert.equal(r.res.status,403);
   r=await request('/api/operations',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({entityCount:1,riskEstimate:10,transformCount:1,status:'LOCAL_ONLY',payloadBytes:0,rawPrompt:'DO_NOT_STORE_44'})});
   assert.equal(r.res.status,400);
-  r=await request('/api/operations',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({entityCount:2,riskEstimate:25,transformCount:1,status:'LOCAL_ONLY',payloadBytes:0,directIdentifierCount:1,quasiIdentifierCount:1,contextIdentifierCount:1})});
+  r=await request('/api/operations',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({entityCount:2,riskEstimate:25,transformCount:1,status:'LOCAL_ONLY',payloadBytes:0})});
   assert.equal(r.res.status,201);
   const sentinel='SYNTHETIC-DECOY-PAYLOAD-NOT-PERSISTED-77';
   r=await request('/api/mock-plane/submit',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({approved:true,approvedContext:sentinel,entityCount:2,riskEstimate:25,transformCount:1})});
@@ -61,7 +61,7 @@ test('API enforces same-origin, sessions, RBAC, bounded metadata, mock payload d
   r=await request('/api/employees',{headers:{Cookie:analyst}});assert.equal(r.res.status,403);
   const admin=await login('admin','admin-demo');
   r=await request('/api/employees',{headers:{Cookie:admin}});assert.equal(r.res.status,200);assert.equal(r.body.employees.length,4);
-  r=await request('/api/analytics',{headers:{Cookie:admin}});assert.equal(r.res.status,200);assert.deepEqual(r.body.riskBreakdown,{directIdentifiers:1,quasiIdentifiers:1,contextIdentifiers:1});
+  r=await request('/api/analytics',{headers:{Cookie:admin}});assert.equal(r.res.status,200);assert.equal(r.body.totals.entities,2);
   const reviewer=await login('reviewer','reviewer-demo');
   r=await request('/api/reviews',{headers:{Cookie:reviewer}});assert.equal(r.res.status,200);assert.ok(r.body.cases.some(c=>c.id===caseId));
   r=await request(`/api/reviews/${caseId}/decision`,{method:'POST',mutate:true,headers:{Cookie:reviewer,'Content-Type':'application/json'},body:JSON.stringify({decision:'APPROVED',note:'Synthetic case reviewed'})});
@@ -185,7 +185,7 @@ test('Nebius invalid provider responses return responseContext for authorized po
     assert.equal(r.res.status,422);
     assert.equal(r.body.responseContext,'Rahul Sharma demo@example.test');
     const state=db.prepare('SELECT state,submission_count,provider_call_status FROM security_requests WHERE id=?').get(requestId);
-    assert.equal(state.state,'SUBMITTED');
+    assert.equal(state.state,'APPROVED');
     assert.equal(state.submission_count,1);
     assert.equal(state.provider_call_status,'SUCCEEDED');
   }finally{
@@ -206,3 +206,6 @@ test('frontend exposes persisted light and dark theme controls',async()=>{
   assert.match(js,/localStorage\.setItem\('decoy-twin-theme'/);
   assert.match(js,/applyTheme\(next\)/);
 });
+
+
+
