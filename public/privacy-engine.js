@@ -37,7 +37,7 @@
     found.push(...replaceTerms(text,ORG,'ORGANIZATION','high','pseudonymize'));
     if (dictionary==='extended') found.push(...replaceTerms(text,EXTENDED,'ORGANIZATION','high','pseudonymize'));
     found.push(...replaceTerms(text,customTerms,'ORG_DICTIONARY','high','pseudonymize'));
-    const contextual = /\b(?:[Ee]mployee|[Cc]ustomer|[Pp]atient|[Ss]upplier|[Mm]anager|[Cc]ontractor)\s+(?:[Nn]amed|[Cc]alled)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})\b/g;
+    const contextual = /\b(?:[Ee]mployee|[Cc]ustomer|[Pp]atient|[Ss]upplier|[Mm]anager|[Cc]ontractor)\s+(?:(?:[Nn]amed|[Cc]alled)\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})\b/g;
     for(const m of text.matchAll(contextual)) {
       if(m[1]==='Person') continue;
       const start=m.index+m[0].lastIndexOf(m[1]);

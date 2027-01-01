@@ -37,6 +37,18 @@ test('recognizers expose location, confidence, sensitivity, action, and recommen
   assert.equal(found.find(e=>e.type==='EMAIL').action,'pseudonymize');
 });
 
+test('bare contextual person names expose exact source positions', () => {
+  const text='Please process customer Alex Morgan, email alex@example.test.';
+  const finding=Privacy.detect(text).find(e=>e.type==='CONTEXTUAL_PERSON');
+  assert.ok(finding);
+  assert.equal(finding.label,'Alex Morgan');
+  assert.equal(finding.start,24);
+  assert.equal(finding.end,35);
+  assert.equal(text.slice(finding.start,finding.end),'Alex Morgan');
+  const transformed=Privacy.transform(text,{tokenForEntity:e=>`[${e.type}_TEST_001]`});
+  assert.doesNotMatch(transformed.text,/Alex Morgan/);
+});
+
 test('three candidate generations occur and failed validation blocks output for review', () => {
   const result=Privacy.generateCandidates('Synthetic revenue is $2,000 for Northstar Health.',{forceFail:true});
   assert.equal(result.status,'blocked');

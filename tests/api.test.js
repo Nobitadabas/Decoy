@@ -39,7 +39,7 @@ test('API enforces same-origin, sessions, RBAC, bounded metadata, mock payload d
   r=await request('/api/employees',{headers:{Cookie:employee}});assert.equal(r.res.status,403);
   r=await request('/api/operations',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({entityCount:1,riskEstimate:10,transformCount:1,status:'LOCAL_ONLY',payloadBytes:0,rawPrompt:'DO_NOT_STORE_44'})});
   assert.equal(r.res.status,400);
-  r=await request('/api/operations',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({entityCount:2,riskEstimate:25,transformCount:1,status:'LOCAL_ONLY',payloadBytes:0})});
+  r=await request('/api/operations',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({entityCount:2,riskEstimate:25,transformCount:1,status:'LOCAL_ONLY',payloadBytes:0,directIdentifierCount:1,quasiIdentifierCount:1,contextIdentifierCount:1})});
   assert.equal(r.res.status,201);
   const sentinel='SYNTHETIC-DECOY-PAYLOAD-NOT-PERSISTED-77';
   r=await request('/api/mock-plane/submit',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({approved:true,approvedContext:sentinel,entityCount:2,riskEstimate:25,transformCount:1})});
@@ -60,6 +60,7 @@ test('API enforces same-origin, sessions, RBAC, bounded metadata, mock payload d
   r=await request('/api/employees',{headers:{Cookie:analyst}});assert.equal(r.res.status,403);
   const admin=await login('admin','admin-demo');
   r=await request('/api/employees',{headers:{Cookie:admin}});assert.equal(r.res.status,200);assert.equal(r.body.employees.length,4);
+  r=await request('/api/analytics',{headers:{Cookie:admin}});assert.equal(r.res.status,200);assert.deepEqual(r.body.riskBreakdown,{directIdentifiers:1,quasiIdentifiers:1,contextIdentifiers:1});
   const reviewer=await login('reviewer','reviewer-demo');
   r=await request('/api/reviews',{headers:{Cookie:reviewer}});assert.equal(r.res.status,200);assert.ok(r.body.cases.some(c=>c.id===caseId));
   r=await request(`/api/reviews/${caseId}/decision`,{method:'POST',mutate:true,headers:{Cookie:reviewer,'Content-Type':'application/json'},body:JSON.stringify({decision:'APPROVED',note:'Synthetic case reviewed'})});
@@ -78,6 +79,10 @@ test('API enforces same-origin, sessions, RBAC, bounded metadata, mock payload d
 test('frontend has no provider secrets and restrictive same-origin security headers',async()=>{
   const res=await fetch(base+'/');assert.equal(res.status,200);
   assert.match(res.headers.get('content-security-policy'),/connect-src 'self'/);
+  const appJs=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
+  const indexHtml=fs.readFileSync(path.join(__dirname,'..','public','index.html'),'utf8');
+  assert.doesNotMatch(appJs,/style\s*=|\.style\./);
+  assert.doesNotMatch(indexHtml,/style\s*=/i);
   const files=['public/app.js','public/index.html','public/attacker.js','public/privacy-engine.js'].map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n');
   assert.doesNotMatch(files,/(?:sk-[A-Za-z0-9]{20,}|NEBIUS_API_KEY|TAVILY_API_KEY)/i);
 });
