@@ -28,7 +28,9 @@
     FINANCIAL_IDENTIFIER: 'ID',
     ID: 'ID',
     MONEY: 'FIN',
-    FINANCIAL_VALUE: 'FIN'
+    FINANCIAL_VALUE: 'FIN',
+    PROJECT_NAME: 'ORG',
+    REGULATORY_IDENTIFIER: 'REGULATION'
   });
 
   const PRESERVE_TYPES = new Set([
@@ -94,12 +96,39 @@
     },
     {
       type: 'ACCOUNT_ID',
-      source: '\\b(?:account|customer|employee|patient|case|policy|policyholder|member|client|invoice|order|ticket|device|contract|loan|mortgage|reference|ref|identifier|id)\\s*[:#-]?\\s*(?:(?:number|no\\.?|id|code)\\s*[:#-]?\\s*[A-Z0-9][A-Z0-9-]{3,}|[A-Z0-9]*\\d[A-Z0-9-]{2,})\\b',
+      source: '\\b(?:account|customer|employee|patient|case|policy|policyholder|member|client|invoice|order|ticket|device|contract|loan|mortgage|reference|ref|identifier|id)\\s*[:#-]?\\s*(?:(?:number|no\\.?|id|code)\\s*[:#-]?\\s*[A-Z0-9][A-Z0-9-]{3,}|[A-Z0-9-]*\\d[A-Z0-9-]{2,})\\b',
       flags: 'gi',
       sensitivity: 'high',
       action: 'pseudonymize',
       confidence: 0.9,
       priority: 105
+    },
+    {
+      type: 'FINANCIAL_VALUE',
+      source: '\\b(?:revenue|turnover|profit|loss|budget|valuation|salary|payroll|invoice|contract value|loan|balance)\\s*(?:was|is|of|:|=)?\\s*(?:(?:[$\\u20ac\\u00a3\\u20b9]\\s?)|(?:USD|EUR|GBP|INR)\\s?)?\\d[\\d,]*(?:\\.\\d+)?(?:\\s*(?:million|billion|thousand|k|m))?\\b',
+      flags: 'gi',
+      sensitivity: 'high',
+      action: 'review',
+      confidence: 0.87,
+      priority: 93
+    },
+    {
+      type: 'PROJECT_NAME',
+      source: '\\b(?:[Pp]roject|[Ii]nitiative|[Pp]rogramme|[Pp]rogram)\\s+[A-Z][A-Za-z0-9-]*(?:\\s+[A-Z][A-Za-z0-9-]*){0,2}\\b',
+      flags: 'g',
+      sensitivity: 'high',
+      action: 'pseudonymize',
+      confidence: 0.84,
+      priority: 94
+    },
+    {
+      type: 'REGULATORY_IDENTIFIER',
+      source: '\\b(?:ISO\\s?\\d{4,5}(?:-\\d+)?|SOC\\s?2(?:\\s+Type\\s?[I1]{1,2})?|PCI[- ]DSS(?:\\s?v?\\d(?:\\.\\d)*)?|NIST\\s?SP\\s?800[- ]\\d+|21\\s?CFR\\s?Part\\s?\\d+)\\b',
+      flags: 'gi',
+      sensitivity: 'low',
+      action: 'preserve',
+      confidence: 0.94,
+      priority: 55
     },
     {
       type: 'ORGANIZATION',
@@ -1025,11 +1054,20 @@ const scalar = opts.scalar == null ? scalarFor(text) : opts.scalar;
     }
   }
 
+  function detect(text, dictionaryOrOptions = 'default', customTerms = []) {
+    const options = typeof dictionaryOrOptions === 'string'
+      ? { dictionary: dictionaryOrOptions, customTerms }
+      : (dictionaryOrOptions && typeof dictionaryOrOptions === 'object' ? dictionaryOrOptions : {});
+    return detectEntities(text, options);
+  }
+
   return {
     ENGINE_VERSION,
     FAMILIES,
     PRESERVE_TYPES,
-    detect: detectEntities,
+    DEFAULT_ORG_TERMS: ORG_DEFAULT,
+    EXTENDED_ORG_TERMS: ORG_EXTENDED,
+    detect,
     detectEntities,
     transform,
     transformLegacy,

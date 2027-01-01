@@ -34,6 +34,17 @@ Open <http://127.0.0.1:3080>. The server binds to loopback only. To change the p
 
 Demo passwords can be overridden in `.env` before first database creation. Existing users are not silently re-seeded or have their passwords overwritten. Remove the local SQLite database only when you intend to reset this synthetic demo state.
 
+
+### Person 1 — Privacy Detection Engine additions
+
+- Added local recognizers for vendor/invoice/policy references, financial-value phrases, project/initiative names, and common regulatory identifiers (ISO, SOC 2, PCI DSS, NIST SP 800, and 21 CFR).
+- Each finding includes its entity type, exact start/end character offsets, confidence, sensitivity, and recommended action.
+- Organisation-specific terms remain editable through the existing `Privacy.detect(prompt, 'default', customTerms)` interface. Example: `Privacy.detect(prompt, 'default', ['BluePeak Logistics', 'Project Falcon'])`.
+- Financial-value phrases are marked `review` rather than blindly substituted; the existing currency transformation remains separate.
+- Added focused regression tests in `tests/person1-detection.test.js`.
+
+**Integration status:** the current `PresidioRecognizerAdapter` is still an interface placeholder. Microsoft Presidio itself is not installed or running in this JavaScript project yet; do not describe this build as a completed Presidio integration.
+
 ## What is implemented
 
 - Employee Workspace with browser-local detection and transformation, a server-issued request ID, request-scoped unique tokens, pre-send approval bound to the exact transformed payload, response validation, and authorised browser-local restoration. The prototype uses a pasted response; it does not call a live model.
