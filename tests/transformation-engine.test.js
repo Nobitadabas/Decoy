@@ -21,6 +21,34 @@ test('canonical tokens are type-consistent and stable across repeated values', (
   assert.equal(id.label, 'Account ID 458921');
 });
 
+test('validated detected entities are passed to transformation without a second detection', () => {
+  const source = 'Please process customer Alex Morgan, email alex@example.test and phone 9876543210.';
+  const detected = Privacy.detect(source).filter(entity => entity.type === 'EMAIL');
+  const result = Privacy.transform(source, { detectedEntities: detected, moneyMode: 'token' });
+  assert.deepEqual(result.entities.map(entity => entity.type), ['EMAIL']);
+  assert.doesNotMatch(result.text, /alex@example\.test/);
+  assert.match(result.text, /9876543210/);
+  assert.match(result.text, /Alex Morgan/);
+});
+
+test('invalid detected entity offsets and labels are rejected safely', () => {
+  const source = 'Please process customer Alex Morgan.';
+  const detected = Privacy.detect(source).find(entity => entity.type === 'CONTEXTUAL_PERSON');
+  assert.ok(detected);
+  assert.throws(() => Privacy.transform(source, {
+    detectedEntities: [{ ...detected, start: 0, end: 5, label: 'Alex Morgan' }]
+  }), /label does not match|invalid source offsets/i);
+  assert.throws(() => Privacy.transform(source, {
+    detectedEntities: [{ ...detected, label: 'Morgan Alex' }]
+  }), /label does not match/i);
+  assert.throws(() => Privacy.transform(source, {
+    detectedEntities: [{ ...detected, start: -1, end: 2 }]
+  }), /invalid source offsets/i);
+  assert.throws(() => Privacy.transform(source, {
+    detectedEntities: [{ ...detected, type: 'UNKNOWN_TYPE' }]
+  }), /unsupported type/i);
+});
+
 test('relationships between connected people and organizations are preserved', () => {
   const result = Privacy.transform('Employee named Jordan Lee at Acme Corporation signed the contract.');
   assert.match(result.text, /\[PERSON_01\].*\[ORG_01\]/);

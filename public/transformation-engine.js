@@ -95,6 +95,15 @@
       priority: 110
     },
     {
+      type: 'PHONE',
+      source: '\\b(?:\\+?\\d{1,3}[ .-]?)?(?:\\(\\d{2,4}\\)|\\d{2,4})[ .-]?\\d{3,4}[ .-]?\\d{4}\\b',
+      flags: 'g',
+      sensitivity: 'high',
+      action: 'pseudonymize',
+      confidence: 0.86,
+      priority: 100
+    },
+    {
       type: 'ACCOUNT_ID',
       source: '\\b(?:account|customer|employee|patient|case|policy|policyholder|member|client|invoice|order|ticket|device|contract|loan|mortgage|reference|ref|identifier|id)\\s*[:#-]?\\s*(?:(?:number|no\\.?|id|code)\\s*[:#-]?\\s*[A-Z0-9][A-Z0-9-]{3,}|[A-Z0-9-]*\\d[A-Z0-9-]{2,})\\b',
       flags: 'gi',
@@ -128,7 +137,7 @@
       sensitivity: 'low',
       action: 'preserve',
       confidence: 0.94,
-      priority: 55
+      priority: 110
     },
     {
       type: 'ORGANIZATION',
@@ -348,6 +357,7 @@
           label = name;
           end = start + name.length;
         }
+
         if (!isWordBoundary(text, start, end)) continue;
         found.push({
           type: rule.type,
@@ -392,8 +402,8 @@
     }
 
     const sorted = found.sort((a, b) =>
-      a.start - b.start ||
       b.priority - a.priority ||
+      a.start - b.start ||
       (b.end - b.start) - (a.end - a.start)
     );
 
@@ -410,6 +420,36 @@
         id: `entity-${index + 1}`,
         recommendation: entity.action
       }));
+  }
+
+  function validateDetectedEntities(text, detectedEntities) {
+    if (!Array.isArray(detectedEntities)) throw new TypeError('Detected entities must be an array.');
+    return detectedEntities.map((entity, index) => {
+      if (!entity || typeof entity !== 'object') throw new TypeError(`Detected entity ${index + 1} is invalid.`);
+      if (typeof entity.type !== 'string' || !FAMILIES[entity.type]) {
+        throw new TypeError(`Detected entity ${index + 1} has an unsupported type.`);
+      }
+      if (typeof entity.label !== 'string' || !Number.isInteger(entity.start) || !Number.isInteger(entity.end)) {
+        throw new TypeError(`Detected entity ${index + 1} has invalid label or offsets.`);
+      }
+      if (entity.start < 0 || entity.end <= entity.start || entity.end > text.length) {
+        throw new RangeError(`Detected entity ${index + 1} has invalid source offsets.`);
+      }
+      const sourceLabel = text.slice(entity.start, entity.end);
+      if (sourceLabel !== entity.label) {
+        throw new RangeError(`Detected entity ${index + 1} label does not match its source offsets.`);
+      }
+      return {
+        ...entity,
+        name: entity.name || entity.type,
+        family: entity.family || FAMILIES[entity.type] || 'ENTITY',
+        confidence: Number.isFinite(entity.confidence) ? entity.confidence : 0,
+        sensitivity: entity.sensitivity || 'medium',
+        action: entity.action || 'pseudonymize',
+        recommendation: entity.recommendation || entity.action || 'pseudonymize',
+        priority: Number.isFinite(entity.priority) ? entity.priority : 50
+      };
+    });
   }
 
   const CURRENCY_SYMBOLS = { '$': 'USD', '\u20ac': 'EUR', '\u00a3': 'GBP', '\u20b9': 'INR', '\u00a5': 'JPY' };
@@ -819,7 +859,9 @@
     if (typeof text !== 'string') throw new TypeError('Prompt must be text');
     const opts = { ...options };
     const legacy = Boolean(opts.legacy);
-    const entities = detectEntities(text, opts);
+    const entities = opts.detectedEntities !== undefined
+      ? validateDetectedEntities(text, opts.detectedEntities)
+      : detectEntities(text, opts);
     const preserved = entities.filter(entity => entity.action === 'preserve');
     const replaceable = entities.filter(entity => entity.action !== 'preserve');
 const scalar = opts.scalar == null ? scalarFor(text) : opts.scalar;

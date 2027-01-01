@@ -4,6 +4,7 @@
   else root.DecoyPrivacy = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
+  const root = typeof globalThis !== 'undefined' ? globalThis : this;
 
   if (typeof module === 'object' && module.exports) {
     return require('./transformation-engine');

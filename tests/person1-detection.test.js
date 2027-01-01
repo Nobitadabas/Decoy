@@ -22,6 +22,18 @@ test('editable organisation dictionary terms are detected case-insensitively', (
   assert.equal(prompt.slice(entity.start, entity.end), 'BluePeak Logistics');
 });
 
+test('phone and account identifiers survive overlapping unit-count matches', () => {
+  const source='Please process customer Alex Morgan, email alex@example.com, phone 9876543210, account ID ACC123456, and prepare a financial report.';
+  const findings=Privacy.detect(source);
+  const phone=findings.find(entity=>entity.type==='PHONE');
+  const account=findings.find(entity=>entity.type==='ACCOUNT_ID');
+  assert.ok(phone);
+  assert.equal(source.slice(phone.start,phone.end),'9876543210');
+  assert.ok(account);
+  assert.equal(source.slice(account.start,account.end),'account ID ACC123456');
+  assert.equal(findings.some(entity=>entity.type==='UNIT_COUNT'&&entity.start<=phone.start&&entity.end>=phone.end),false);
+});
+
 test('financial values are flagged for review rather than blindly replaced', () => {
   const prompt = 'Annual revenue was INR 900000.';
   const entity = Privacy.detect(prompt).find(item => item.type === 'FINANCIAL_VALUE');

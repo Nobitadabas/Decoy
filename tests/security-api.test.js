@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { createDatabase } = require('../src/db');
+const { hashPassword } = require('../src/db');
 const { createApp } = require('../src/app');
 
 let db, server, base;
@@ -54,6 +56,31 @@ test('security API enforces pre-send approval, response validation, ownership, b
   result = await request('/api/mock-plane/submit', {
     method: 'POST', mutate: true, headers,
     body: JSON.stringify({ approved: true, approvedContext: payload, entityCount: 2, riskEstimate: 10, transformCount: 2, requestId })
+  });
+
+  test('actual API cross-user employee access is denied', async () => {
+    const employeeA = await login('employee', 'employee-demo');
+    const salt = crypto.randomBytes(16).toString('hex');
+    db.prepare('INSERT INTO users(username,display_name,role,salt,password_hash) VALUES(?,?,?,?,?)')
+      .run('employee-b', 'Demo Employee B', 'EMPLOYEE', salt, hashPassword('employee-b-demo', salt));
+    const employeeB = await login('employee-b', 'employee-b-demo');
+    const headersA = { Cookie: employeeA, 'Content-Type': 'application/json' };
+    let result = await request('/api/security/requests', { method: 'POST', mutate: true, headers: headersA, body: '{}' });
+    assert.equal(result.response.status, 201);
+    const requestId = result.body.requestId;
+    const headersB = { Cookie: employeeB, 'Content-Type': 'application/json' };
+    result = await request(`/api/security/requests/${requestId}`, { headers: { Cookie: employeeB } });
+    assert.equal(result.response.status, 403);
+    result = await request('/api/security/pre-send', {
+      method: 'POST', mutate: true, headers: headersB,
+      body: JSON.stringify({ requestId, transformedContext: '[PERSON_A]', tokenManifest: [{ token: '[PERSON_A]', type: 'PERSON' }], detectionTypes: [] })
+    });
+    assert.equal(result.response.status, 403);
+    result = await request('/api/mock-plane/submit', {
+      method: 'POST', mutate: true, headers: headersB,
+      body: JSON.stringify({ approved: true, approvedContext: '[PERSON_A]', entityCount: 1, riskEstimate: 10, transformCount: 1, requestId })
+    });
+    assert.equal(result.response.status, 403);
   });
   assert.equal(result.response.status, 422);
   assert.equal(result.body.error.code, 'PRE_SEND_VALIDATION_FAILED');

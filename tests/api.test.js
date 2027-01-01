@@ -112,10 +112,82 @@ test('Nebius live boundary accepts tokenised input and rejects raw or mapping-be
     assert.equal(r.body.status,'NEBIUS_ACCEPTED');
     assert.equal(r.body.payloadStored,false);
     assert.equal(r.body.providerCalled,true);
-    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext:'Rahul Sharma demo@example.test',detectionTypes:[],retrievalEnabled:false})});
+    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext:approvedContext,detectionTypes:[],retrievalEnabled:false})});
+    assert.equal(r.res.status,409);
+
+    r=await request('/api/security/requests',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:'{}'});
+    const rawRequestId=r.body.requestId;
+    const rawToken=`[PERSON_${rawRequestId.replaceAll('-','').toUpperCase()}_001]`;
+    const rawApprovedContext=`Organization A reported ${rawToken}.`;
+    r=await request('/api/security/pre-send',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId:rawRequestId,transformedContext:rawApprovedContext,tokenManifest:[{token:rawToken,type:'PERSON'}],detectionTypes:[]})});
+    assert.equal(r.res.status,200);
+    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId:rawRequestId,approved:true,approvedContext:'Rahul Sharma demo@example.test',detectionTypes:[],retrievalEnabled:false})});
     assert.equal(r.res.status,422);
-    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext:'[PERSON_01]',detectionTypes:[],retrievalEnabled:false,mappings:{'[PERSON_01]':'Rahul Sharma'}})});
+    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId:rawRequestId,approved:true,approvedContext:'[PERSON_01]',detectionTypes:[],retrievalEnabled:false,mappings:{'[PERSON_01]':'Rahul Sharma'}})});
     assert.equal(r.res.status,400);
+  }finally{
+    globalThis.fetch=nativeFetch;
+    delete process.env.NEBIUS_API_KEY;
+    delete process.env.NEBIUS_MODEL;
+  }
+});
+
+test('Nebius failed provider calls can retry safely without duplicate submissions',async()=>{
+  const employee=await login('employee','employee-demo');
+  let r=await request('/api/security/requests',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:'{}'});
+  const requestId=r.body.requestId;
+  const token=`[PERSON_${requestId.replaceAll('-','').toUpperCase()}_001]`;
+  const approvedContext=`Organization A reported ${token}.`;
+  r=await request('/api/security/pre-send',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,transformedContext:approvedContext,tokenManifest:[{token,type:'PERSON'}],detectionTypes:[]})});
+  assert.equal(r.res.status,200);
+  process.env.NEBIUS_API_KEY='test-api-key';
+  process.env.NEBIUS_MODEL='test/model';
+  process.env.NEBIUS_MAX_RETRIES='0';
+  const nativeFetch=globalThis.fetch;
+  let externalCalls=0;
+  globalThis.fetch=async(url,options)=>{
+    if(String(url).startsWith(base)) return nativeFetch(url,options);
+    externalCalls+=1;
+    if(externalCalls===1)return new Response('{}',{status:429});
+    return new Response(JSON.stringify({model:'test/model',choices:[{message:{role:'assistant',content:`Organization A reported ${token}.`}}]}),{status:200,headers:{'Content-Type':'application/json'}});
+  };
+  try{
+    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext,detectionTypes:[],retrievalEnabled:false})});
+    assert.equal(r.res.status,429);
+    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext,detectionTypes:[],retrievalEnabled:false})});
+    assert.equal(r.res.status,200);
+    assert.equal(externalCalls,2);
+  }finally{
+    globalThis.fetch=nativeFetch;
+    delete process.env.NEBIUS_API_KEY;
+    delete process.env.NEBIUS_MODEL;
+  }
+});
+
+test('Nebius invalid provider responses return responseContext for authorized post-response validation',async()=>{
+  const employee=await login('employee','employee-demo');
+  let r=await request('/api/security/requests',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:'{}'});
+  const requestId=r.body.requestId;
+  const token=`[PERSON_${requestId.replaceAll('-','').toUpperCase()}_001]`;
+  const approvedContext=`Organization A reported ${token}.`;
+  r=await request('/api/security/pre-send',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,transformedContext:approvedContext,tokenManifest:[{token,type:'PERSON'}],detectionTypes:[]})});
+  assert.equal(r.res.status,200);
+  process.env.NEBIUS_API_KEY='test-api-key';
+  process.env.NEBIUS_MODEL='test/model';
+  process.env.NEBIUS_MAX_RETRIES='0';
+  const nativeFetch=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>{
+    if(String(url).startsWith(base))return nativeFetch(url,options);
+    return new Response(JSON.stringify({model:'test/model',choices:[{message:{role:'assistant',content:'Rahul Sharma demo@example.test'}}]}),{status:200,headers:{'Content-Type':'application/json'}});
+  };
+  try{
+    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext,detectionTypes:[],retrievalEnabled:false})});
+    assert.equal(r.res.status,422);
+    assert.equal(r.body.responseContext,'Rahul Sharma demo@example.test');
+    const state=db.prepare('SELECT state,submission_count,provider_call_status FROM security_requests WHERE id=?').get(requestId);
+    assert.equal(state.state,'SUBMITTED');
+    assert.equal(state.submission_count,1);
+    assert.equal(state.provider_call_status,'SUCCEEDED');
   }finally{
     globalThis.fetch=nativeFetch;
     delete process.env.NEBIUS_API_KEY;

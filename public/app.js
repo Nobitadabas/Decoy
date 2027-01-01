@@ -43,7 +43,7 @@
     if(!['GET','HEAD'].includes(method))headers['X-Decoy-Request']='1';
     const res=await fetch(path,{...options,method,headers,credentials:'same-origin',cache:'no-store'});
     const data=await res.json().catch(()=>({error:{message:'Unexpected server response.'}}));
-    if(!res.ok)throw Object.assign(new Error(data.error?.message||data.message||`Request failed (${res.status})`),{status:res.status,code:data.error?.code||data.code,attemptCount:data.attemptCount??data.error?.attemptCount,blocked:data.blocked??data.error?.blocked});
+    if(!res.ok)throw Object.assign(new Error(data.error?.message||data.message||`Request failed (${res.status})`),{status:res.status,code:data.error?.code||data.code,attemptCount:data.attemptCount??data.error?.attemptCount,blocked:data.blocked??data.error?.blocked,responseContext:data.responseContext});
     return data;
   }
   function displayName(user){return ({'Demo Employee':'Employee','Demo Analyst':'Analyst','Demo Administrator':'Administrator','Demo Reviewer':'Reviewer'})[user.displayName]||user.displayName;}
@@ -81,8 +81,10 @@
     try{
       const existing=state.current?.raw===raw&&state.current.requestContext;
       const request=existing?{context:state.current.requestContext,assigner:state.current.assigner}:await createLocalSecurityRequest();
+      const detectedEntities=DecoyPrivacy.detect(raw,options().dictionary,options().customTerms);
       const result=DecoyPrivacy.generateCandidates(raw,{
         ...options(),
+        detectedEntities,
         tokenForEntity:request.assigner.forEntity,
         tokenForMoney:request.assigner.forMoney
       });
@@ -186,7 +188,15 @@
       $('restoreStatus').textContent='Paste a response from an authorized provider workflow; no provider is connected here.';
       toast('Secure boundary accepted the validated request; external provider call: none.');
       await loadHistory();
-    }catch(err){toast(err.message,true);}
+    }catch(err){
+      if(err.responseContext){
+        $('responseInput').value=err.responseContext;
+        $('responseInput').disabled=false;
+        $('restoreResponse').disabled=false;
+        $('restoreStatus').textContent='Provider response received but failed validation. Review it, then validate and restore only if it passes.';
+      }
+      toast(err.message,true);
+    }
   });
   $('restoreResponse').addEventListener('click',async()=>{
     const current=state.current;
