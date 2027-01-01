@@ -25,7 +25,7 @@
       try { localStorage.setItem('decoy-twin-theme', next); } catch {}
     }
   });
-  const state={user:null,current:null,history:[],reviews:[],lastOperation:null};
+  const state={user:null,current:null,history:[],reviews:[],lastOperation:null,nebiusConfigured:false,tavilyConfigured:false};
   const TITLES={workspace:'Employee Workspace',history:'Activity History',reports:'Privacy Reports',overview:'Admin Overview',risk:'Risk Monitoring',employees:'Employees',policies:'AI Tools & Policies',analytics:'TwinScore Analytics',audit:'Audit Logs',reviews:'Human Review Queue',shadow:'Shadow AI',graph:'Relationship Graph',security:'Security Architecture'};
   const ACCESS={
     EMPLOYEE:new Set(['workspace','history','reports','policies','shadow','graph','security']),
@@ -138,10 +138,29 @@
   function renderCandidate(result){const localPass=result.status==='ready';const good=localPass&&state.current?.backendApproved===true;$('candidateState').textContent=good?'BACKEND APPROVED · LOCAL ESTIMATE':localPass?'AWAITING SECURITY APPROVAL':'BLOCKED';$('candidateState').className=`tag ${good?'green':localPass?'yellow':'red'}`;$('decoyOutput').textContent=localPass?result.candidate:'Candidate output blocked after local privacy/utility validation.';$('decoyOutput').classList.toggle('placeholder',!localPass);$('payloadPreview').textContent=good?result.candidate:'No backend-approved payload available.';$('payloadPreview').classList.toggle('placeholder',!good);$('submitMock').disabled=!good;$('runAttacker').disabled=!localPass;$('regenerateButton').disabled=!state.current?.raw||state.current?.securityBlocked;const val=result.attempts[result.attempts.length-1]?.validation;$('validationResult').className=`validation-box ${good?'success':localPass?'fail':'fail'}`;$('validationResult').innerHTML=`<span class="validation-icon">${good?'✓':'!'}</span><span>${good?'Local checks and backend pre-send validation passed; this is not a guarantee.':localPass?'Candidate failed or awaits backend security approval; it cannot be submitted.':'Local privacy/utility checks blocked all candidates.'}${val?.utility!==undefined?` Estimated utility: ${Math.round(val.utility*100)}%.`:''}</span>`;$('attemptList').innerHTML=result.attempts.map(a=>`<span class="attempt-chip">Attempt ${a.attempt}: ${a.validation.passed?'PASS · estimated':'FAIL · local heuristic'}</span>`).join('');$('payloadStatus').textContent=good?'Request-scoped pre-send approval is bound to this exact payload.':'No payload can be sent without backend approval.';$('attackerResult').textContent='Run after generating a candidate.';}
   $('submitMock').addEventListener('click',async()=>{
     if(!state.current?.result?.candidate||!state.current.backendApproved)return;
-    const ok=window.confirm('Send only the request-scoped, backend-approved transformed candidate to the local mock boundary? No provider is connected.');
+    const live=state.nebiusConfigured;
+    const ok=window.confirm(live?'Send only the request-scoped, backend-approved transformed candidate to Nebius?':'Send only the request-scoped, backend-approved transformed candidate to the local mock boundary? No provider is connected.');
     if(!ok)return;
     try{
       const t=state.current.result.transform;
+      if(live){
+        const r=await api('/api/providers/nebius/chat',{method:'POST',body:{
+          requestId:state.current.requestContext.requestId,
+          approved:true,
+          approvedContext:state.current.result.candidate,
+          detectionTypes:sensitiveDetectionTypes(state.current.result.candidate),
+          retrievalEnabled:Boolean($('retrievalEnabled')?.checked&&state.tavilyConfigured)
+        }});
+        state.current.submitted=true;
+        $('responseInput').disabled=false;
+        $('restoreResponse').disabled=false;
+        $('responseInput').value=r.responseContext;
+        $('payloadStatus').textContent=`${r.status}. Provider response received; it must pass post-response validation before restoration.`;
+        $('restoreStatus').textContent='Response received. Validate it and restore opaque tokens locally.';
+        toast('Nebius response received; post-response validation is still required.');
+        await loadHistory();
+        return;
+      }
       const r=await api('/api/mock-plane/submit',{method:'POST',body:{
         approved:true,approvedContext:state.current.result.candidate,
         entityCount:state.current.entities.length,riskEstimate:state.current.risk,
@@ -227,7 +246,7 @@
   $('refreshReviews').addEventListener('click',loadReviews);
   async function loadReviews(){try{const r=await api('/api/reviews');const pending=r.cases.filter(c=>c.status==='PENDING').length;$('queueBadge').textContent=pending;state.reviews=r.cases;$('reviewRows').innerHTML=r.cases.length?r.cases.map(c=>`<article class="review-card"><div><h3>Review case ${html(c.id.slice(0,8))}… <span class="tag ${c.status==='PENDING'?'yellow':c.status==='APPROVED'?'green':'red'}">${html(c.status)}</span></h3><p>${html(c.reason)} · ${c.attempt_count} failed attempts</p><p>Created ${html(new Date(c.created_at).toLocaleString())} by ${html(c.created_by)}</p>${c.resolved_at?`<p>Resolved ${html(new Date(c.resolved_at).toLocaleString())}</p>`:''}</div><div class="review-actions">${c.status==='PENDING'?`<button class="button primary small" data-review="${html(c.id)}" data-decision="APPROVED">Approve</button><button class="button small" data-review="${html(c.id)}" data-decision="REJECTED">Reject</button>`:''}</div></article>`).join(''):'<p class="empty">No review cases. Three failed candidate validations create a durable case.</p>';$('reviewRows').querySelectorAll('[data-review]').forEach(b=>b.addEventListener('click',()=>resolveReview(b.dataset.review,b.dataset.decision)));}catch(e){$('reviewRows').innerHTML=`<p class="empty">${html(e.message)}</p>`;}}
   async function resolveReview(id,decision){const note=window.prompt(`Optional metadata-only decision note for ${decision.toLowerCase()}:`,'');if(note===null)return;try{await api(`/api/reviews/${encodeURIComponent(id)}/decision`,{method:'POST',body:{decision,note}});toast(`Case ${decision.toLowerCase()}.`);loadReviews();loadAnalytics();}catch(e){toast(e.message,true);}}
-  async function loadProviders(){try{const r=await api('/api/providers');const markup=r.providers.map(p=>`<div class="provider-row"><div><b>${html(p.name)}</b><small>${html(p.id)} · configured: ${p.configured?'yes':'no'}</small></div><span class="provider-status">${html(p.state)}</span></div>`).join('');for(const id of ['providerList','shadowProviders','securityProviders'])if($(id))$(id).innerHTML=markup;}catch(e){$('providerList').textContent=e.message;}}
+  async function loadProviders(){try{const r=await api('/api/providers');state.nebiusConfigured=Boolean(r.providers.find(p=>p.id==='nebius')?.configured);state.tavilyConfigured=Boolean(r.providers.find(p=>p.id==='tavily')?.configured);const markup=r.providers.map(p=>`<div class="provider-row"><div><b>${html(p.name)}</b><small>${html(p.id)} · configured: ${p.configured?'yes':'no'}</small></div><span class="provider-status">${html(p.state)}</span></div>`).join('');for(const id of ['providerList','shadowProviders','securityProviders'])if($(id))$(id).innerHTML=markup;if($('retrievalEnabled'))$('retrievalEnabled').disabled=!state.tavilyConfigured;}catch(e){$('providerList').textContent=e.message;}}
   async function loadSecurityModel(){try{const r=await api('/api/security-model');$('securityModel').innerHTML=[['Acceptance model',r.acceptanceStatus],['Raw prompts',r.localClientPlane.rawPrompts],['Mappings',r.localClientPlane.replacementMappings],['Mock payload persisted',String(r.mockExternalPlane.persistsPayload)],['Provider call',String(r.mockExternalPlane.providerCall)],['Controls',r.controls.join(' · ')]].map(([k,v])=>`<div class="summary-row"><span>${html(k)}</span><b>${html(v)}</b></div>`).join('');}catch(e){$('securityModel').textContent=e.message;}}
   $('scanShadow').addEventListener('click',()=>{const text=$('shadowInput').value;const tools=['ChatGPT','Claude','Gemini','Copilot','Perplexity','DeepSeek','Grok'];const found=tools.filter(t=>new RegExp(`\\b${t}\\b`,'i').test(text));$('shadowResult').innerHTML=`<b>${found.length?`${found.length} possible tool reference(s)`:'No configured tool names found'}</b><br>${found.length?found.map(html).join(', '):'Inventory scan has no matches; this is not a complete discovery.'}<br><span class="section-caption">Local synthetic heuristic · not an endpoint or device inventory.</span>`;});
   $('loadShadowExample').addEventListener('click',()=>{$('shadowInput').value='Synthetic inventory note: Northstar demo team is evaluating ChatGPT and an unapproved browser extension.';});

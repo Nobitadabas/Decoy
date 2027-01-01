@@ -50,7 +50,9 @@ Demo passwords can be overridden in `.env` before first database creation. Exist
 
 The **Local Client Plane** is browser JavaScript: raw prompts and reversible mappings are not sent to the server. Server endpoints do not accept raw-prompt or mapping fields. The **Mock External Plane** requires an owned request with successful pre-send approval, the exact approved payload hash, and a single-use submission; it uses transformed content in memory and discards it. SQLite keeps bounded security metadata and request-scoped tokens/types, not original labels or prompt mappings. A persistent per-user block prevents requests from proceeding until authorised review. There is no outbound provider call.
 
-Presidio, Nebius, and Tavily are represented by interface/status surfaces only and are **not configured**. The Tavily helper validates HTTPS URLs against a small official-domain allowlist; it does not fetch or query anything. No API keys are shipped to the frontend. Live analytics, model evaluation, and live provider success are not claimed.
+Presidio remains interface-only. Nebius is enabled only when `NEBIUS_API_KEY` and `NEBIUS_MODEL` are configured on the server. Tavily retrieval is optional and enabled only with `TAVILY_ENABLED=true` and `TAVILY_API_KEY`.
+
+Nebius uses the official OpenAI-compatible Nebius Token Factory endpoint and receives only approved tokenised context and explicitly separated official-domain retrieval content. Tavily results are validated against the built-in HTTPS official-domain allowlist and suspicious prompt-injection content is rejected. No API keys are shipped to the frontend.
 
 ## Roles and API
 
