@@ -13,6 +13,15 @@
   if (!root.DecoyTransformationEngine) {
     throw new Error('Load transformation-engine.js before privacy-engine.js.');
   }
+  const {
+    detect,
+    transform,
+    scaleMoney,
+    scalarFor,
+    PresidioRecognizerAdapter,
+    DEFAULT_ORG_TERMS: ORG,
+    EXTENDED_ORG_TERMS: EXTENDED
+  } = root.DecoyTransformationEngine;
   function privacyUtilityValidate(original,candidate,options={}) {
     if(options.forceFail) return {passed:false,privacyPassed:false,utilityPassed:false,reason:'Synthetic policy stress case: injected validator rejection.'};
     const remaining=detect(candidate,options.dictionary||'default',options.customTerms||[]).filter(e=>['critical','high'].includes(e.sensitivity)&&!['REGULATION','STATUTORY_LIMIT'].includes(e.type));

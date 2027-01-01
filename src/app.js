@@ -261,16 +261,17 @@ function createApp({db}) {
   });
   app.get('/api/analytics',role('ANALYST','ADMIN','REVIEWER'),(req,res)=>{
     const operations=db.prepare('SELECT COUNT(*) n,COALESCE(SUM(entity_count),0) entities,COALESCE(AVG(risk_estimate),0) risk,COALESCE(SUM(transform_count),0) transforms FROM operations').get();
+    const riskBreakdown=db.prepare('SELECT COALESCE(SUM(direct_identifier_count),0) directIdentifiers,COALESCE(SUM(quasi_identifier_count),0) quasiIdentifiers,COALESCE(SUM(context_identifier_count),0) contextIdentifiers FROM operations').get();
     const reviews=db.prepare("SELECT COUNT(*) n FROM review_cases WHERE status='PENDING'").get().n;
     const rows=db.prepare('SELECT id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes FROM operations ORDER BY created_at DESC LIMIT 50').all();
-    res.json({totals:{...operations,pendingReviews:reviews},operations:rows});
+    res.json({totals:{...operations,pendingReviews:reviews},riskBreakdown,operations:rows});
   });
   app.get('/api/employees',role('ADMIN'),(req,res)=>res.json({employees:db.prepare('SELECT id,username,display_name,role,active,created_at FROM users ORDER BY id').all()}));
   app.post('/api/operations',mutation,auth,(req,res)=>{
-    const keys=['entityCount','riskEstimate','transformCount','status','payloadBytes'];
-    if(!exactKeys(req.body,keys)||!boundedInt(req.body.entityCount,0,500)||!boundedInt(req.body.riskEstimate,0,100)||!boundedInt(req.body.transformCount,0,500)||!['LOCAL_ONLY','MOCK_ACCEPTED','REVIEW_PENDING'].includes(req.body.status)||!boundedInt(req.body.payloadBytes,0,6000))return error(res,400,'VALIDATION_ERROR','Operation must contain bounded metadata only; prompt and payload fields are not accepted.');
+    const keys=['entityCount','riskEstimate','transformCount','status','payloadBytes','directIdentifierCount','quasiIdentifierCount','contextIdentifierCount'];
+    if(!exactKeys(req.body,keys)||!boundedInt(req.body.entityCount,0,500)||!boundedInt(req.body.riskEstimate,0,100)||!boundedInt(req.body.transformCount,0,500)||!['LOCAL_ONLY','MOCK_ACCEPTED','REVIEW_PENDING'].includes(req.body.status)||!boundedInt(req.body.payloadBytes,0,6000)||!boundedInt(req.body.directIdentifierCount,0,500)||!boundedInt(req.body.quasiIdentifierCount,0,500)||!boundedInt(req.body.contextIdentifierCount,0,500))return error(res,400,'VALIDATION_ERROR','Operation must contain bounded metadata only; prompt and payload fields are not accepted.');
     const opId=id(),created=new Date().toISOString();
-    db.prepare('INSERT INTO operations(id,user_id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes) VALUES(?,?,?,?,?,?,?,?)').run(opId,req.session.user.id,created,req.body.entityCount,req.body.riskEstimate,req.body.transformCount,req.body.status,req.body.payloadBytes);
+    db.prepare('INSERT INTO operations(id,user_id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes,direct_identifier_count,quasi_identifier_count,context_identifier_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(opId,req.session.user.id,created,req.body.entityCount,req.body.riskEstimate,req.body.transformCount,req.body.status,req.body.payloadBytes,req.body.directIdentifierCount,req.body.quasiIdentifierCount,req.body.contextIdentifierCount);
     audit(req.session.user.id,'operation.recorded',opId,{entityCount:req.body.entityCount,status:req.body.status});
     res.status(201).json({id:opId,createdAt:created,status:req.body.status});
   });

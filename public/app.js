@@ -61,22 +61,6 @@
   $('regenerateButton').addEventListener('click',processPrompt);
   function estimateRisk(entities){const w={critical:35,high:22,medium:11,low:3};return Math.min(100,entities.reduce((n,e)=>n+(w[e.sensitivity]||6),0));}
   function options(){return{dictionary:$('dictionarySelect').value,scaleMoney:$('scaleToggle').checked,generalizeRegions:$('generalizeToggle').checked,customTerms:[]};}
-  async function analyzeWithPresidio(text) {
-  const response = await fetch('http://127.0.0.1:5055/analyze', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ text })
-  });
-
-  if (!response.ok) {
-    throw new Error('Presidio service failed: ' + response.status);
-  }
-
-  const data = await response.json();
-  return data.entities;
-}
   function sensitiveDetectionTypes(text) {
     return [...new Set(DecoyPrivacy.detect(text,options().dictionary,options().customTerms)
       .filter(entity=>['critical','high'].includes(entity.sensitivity)&&entity.action!=='preserve')
@@ -95,8 +79,9 @@
     $('processButton').disabled=true;
     $('scanStatus').textContent='SCANNING';
     try{
-      const presidioEntities = await analyzeWithPresidio(raw);
-      console.log('Presidio detections:', presidioEntities);
+      const presidioResult = await DecoyPresidioClient.analyze(raw);
+      const presidioEntities = presidioResult.entities;
+      if(presidioResult.warning)toast(presidioResult.warning);
       const existing=state.current?.raw===raw&&state.current.requestContext;
       const request=existing?{context:state.current.requestContext,assigner:state.current.assigner}:await createLocalSecurityRequest();
             const detectedEntities = DecoyPrivacy.detect(raw, options().dictionary, options().customTerms);

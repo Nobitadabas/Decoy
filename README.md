@@ -51,7 +51,7 @@ Demo passwords can be overridden in `.env` before first database creation. Exist
 
 The **Local Client Plane** is browser JavaScript: raw prompts and reversible mappings are not sent to the server. Server endpoints do not accept raw-prompt or mapping fields. The **Secure Boundary** requires an owned request with successful pre-send approval, the exact approved payload hash, and a single-use submission. Without Nebius credentials, the local mock boundary uses transformed content in memory and discards it. With Nebius credentials, the live route performs the same approval/hash checks before calling the provider. SQLite keeps bounded security metadata and request-scoped tokens/types, not original labels or prompt mappings. A persistent per-user block prevents requests from proceeding until authorised review.
 
-Presidio is an interface adapter only and is **not configured**. The local detection engine remains the active recognizer.
+Presidio is an optional local interface and is **not configured by default**. If its local service is unavailable, scans continue with the local detection engine and show a notice; Presidio-specific detections are then not included.
 
 Nebius live calls are enabled only when `NEBIUS_API_KEY` and `NEBIUS_MODEL` are configured. When not configured, the secure boundary uses the local mock submission. Tavily retrieval is enabled only when `TAVILY_ENABLED=true` and `TAVILY_API_KEY` are configured. Retrieval queries are generated from approved transformed context, official-domain URLs are validated, retrieved content is sanitized, and prompt-injection text is rejected.
 
