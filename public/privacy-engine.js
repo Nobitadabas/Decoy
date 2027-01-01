@@ -51,19 +51,19 @@
   }
   function hash32(s) { let h=2166136261; for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);} return h>>>0; }
   function scalarFor(text) { const n=hash32(text); let f=.62+(n%7600)/10000; if(f>.96&&f<1.04) f+=.14; return Number(f.toFixed(4)); }
-  const MONEY_RE=/([$€£]\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:USD|EUR|GBP)\b)/gi;
+  const MONEY_RE=/([$€£₹]\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:USD|EUR|GBP|INR)\b)/gi;
   function formatMoney(source, factor) {
-    const currency=(source.match(/[$€£]|USD|EUR|GBP/i)||[''])[0];
+    const currency=(source.match(/[$€£₹]|USD|EUR|GBP|INR/i)||[''])[0];
     const amount=Number(source.replace(/[^\d.]/g,''));
     if(!Number.isFinite(amount)) return source;
     const scaled=amount*factor;
     const formatted=new Intl.NumberFormat('en-US',{maximumFractionDigits:2,minimumFractionDigits:0}).format(scaled);
-    const prefixMatch=source.match(/^\s*[$€£]\s?/);
+    const prefixMatch=source.match(/^\s*[$€£₹]\s?/);
     const prefix=prefixMatch?prefixMatch[0]:'';
-    const suffix=/\b(?:USD|EUR|GBP)\s*$/i.test(source)?' '+currency:'';
+    const suffix=/\b(?:USD|EUR|GBP|INR)\s*$/i.test(source)?' '+currency:'';
     return `${prefix}${formatted}${suffix}`.trim();
   }
-  function scaleMoney(text, factor) {
+  function scaleMoney(text, factor, tokenForMoney=null) {
     const slots=[]; let i=0;
     const transformed=text.replace(MONEY_RE,(match,capture,offset,whole)=>{
       const before=whole.slice(Math.max(0,offset-2),offset);
@@ -73,7 +73,7 @@
       if(/\b(?:19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2}\b/.test(dateWindow)) return match;
       if(/\b(?:statutory|legal|regulatory)\s+(?:limit|cap|threshold)\s*(?:(?:of|is|was|set\s+at|equals)\s+)?(?:[$€£]\s?)?$/i.test(whole.slice(Math.max(0,offset-55),offset))) return match;
       const marker=`ZXMONEY${i++}XZ`;
-      slots.push([marker,formatMoney(match,factor)]);
+      slots.push([marker,tokenForMoney?tokenForMoney(match):formatMoney(match,factor)]);
       return marker;
     });
     return {text:transformed,slots};
@@ -85,21 +85,22 @@
       : {EMAIL:'[email pseudonym]',PHONE:'+1-555-0100',US_SSN:'[identifier removed]',UK_POSTCODE:regionToken,US_ZIP:regionToken,REGION:regionToken,ORGANIZATION:'Organization A',ORG_DICTIONARY:'Organization A',CONTEXTUAL_PERSON:'Person A',ACCOUNT_ID:'Record A'};
     const selected=entities.filter(e=>e.action!=='preserve' && e.type!=='DATE' && e.type!=='REGULATION' && e.type!=='STATUTORY_LIMIT').sort((a,b)=>b.start-a.start);
     let out=text;
-    for(const e of selected) out=out.slice(0,e.start)+ (tokens[e.type]||'[sensitive value removed]') +out.slice(e.end);
+    for(const e of selected) out=out.slice(0,e.start)+ (settings.tokenForEntity?settings.tokenForEntity(e):(tokens[e.type]||'[sensitive value removed]')) +out.slice(e.end);
     return out;
   }
   function transform(text, options={}) {
     const entities=detect(text,options.dictionary||'default',options.customTerms||[]);
     const scalar=options.scaleMoney===false?1:scalarFor(text);
     // Money is fictionalized into opaque local markers before any entity replacement.
-    const scaled=options.scaleMoney===false?{text,slots:[]}:scaleMoney(text,scalar);
+    const tokenForMoney=typeof options.tokenForMoney==='function'?options.tokenForMoney:null;
+    const scaled=options.scaleMoney===false&&!tokenForMoney?{text,slots:[]}:scaleMoney(text,options.scaleMoney===false?1:scalar,tokenForMoney);
     const adjusted=detect(scaled.text,options.dictionary||'default',options.customTerms||[]);
     let transformed=applyEntities(scaled.text,adjusted,options.strategy||'balanced',options);
     for(const [marker,value] of scaled.slots) transformed=transformed.split(marker).join(value);
     const moneyCount=scaled.slots.length;
-    return {text:transformed,entities,transformations:entities.filter(e=>e.action!=='preserve').length+moneyCount,moneyCount,scalar:moneyCount?scalar:null,
+    return {text:transformed,entities,transformations:entities.filter(e=>e.action!=='preserve').length+moneyCount,moneyCount,scalar:moneyCount&&!tokenForMoney?scalar:null,tokenizedMoney:moneyCount>0&&Boolean(tokenForMoney),
       findings:entities.map(({id,type,label,start,end,confidence,sensitivity,action,recommendation})=>({id,type,label,start,end,confidence,sensitivity,action,recommendation})),
-      semanticFlags:moneyCount?['Estimated monetary amounts are scaled uniformly; downstream conclusions may change.']:[]};
+      semanticFlags:moneyCount?(tokenForMoney?['Eligible monetary values are opaque request-scoped tokens; originals remain in the local vault.']:['Estimated monetary amounts are scaled uniformly; downstream conclusions may change.']):[]};
   }
   function privacyUtilityValidate(original,candidate,options={}) {
     if(options.forceFail) return {passed:false,privacyPassed:false,utilityPassed:false,reason:'Synthetic policy stress case: injected validator rejection.'};
