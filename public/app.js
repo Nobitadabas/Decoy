@@ -25,7 +25,7 @@
       try { localStorage.setItem('decoy-twin-theme', next); } catch {}
     }
   });
-  const state={user:null,current:null,history:[],reviews:[],lastOperation:null};
+  const state={user:null,current:null,history:[],reviews:[],lastOperation:null,nebiusConfigured:false,tavilyConfigured:false};
   const TITLES={workspace:'Employee Workspace',history:'Activity History',reports:'Privacy Reports',overview:'Admin Overview',risk:'Risk Monitoring',employees:'Employees',policies:'AI Tools & Policies',analytics:'TwinScore Analytics',audit:'Audit Logs',reviews:'Human Review Queue',shadow:'Shadow AI',graph:'Relationship Graph',security:'Security Architecture'};
   const ACCESS={
     EMPLOYEE:new Set(['workspace','history','reports','policies','shadow','graph','security']),
@@ -151,10 +151,29 @@
   });
   $('submitMock').addEventListener('click',async()=>{
     if(!state.current?.result?.candidate||!state.current.backendApproved)return;
-    const ok=window.confirm('Send only the request-scoped, backend-approved transformed candidate to the secure boundary? No external AI provider is connected.');
+    const live=state.nebiusConfigured;
+    const ok=window.confirm(live?'Send only the request-scoped, backend-approved transformed candidate to Nebius?':'Send only the request-scoped, backend-approved transformed candidate to the secure boundary? No external AI provider is connected.');
     if(!ok)return;
     try{
       const t=state.current.result.transform;
+      if(live){
+        const r=await api('/api/providers/nebius/chat',{method:'POST',body:{
+          requestId:state.current.requestContext.requestId,
+          approved:true,
+          approvedContext:state.current.result.candidate,
+          detectionTypes:sensitiveDetectionTypes(state.current.result.candidate),
+          retrievalEnabled:Boolean($('retrievalEnabled')?.checked&&state.tavilyConfigured)
+        }});
+        state.current.submitted=true;
+        $('responseInput').disabled=false;
+        $('restoreResponse').disabled=false;
+        $('responseInput').value=r.responseContext;
+        $('payloadStatus').textContent=`${r.status}. Provider response received; it must pass post-response validation before restoration.`;
+        $('restoreStatus').textContent='Response received. Validate it and restore opaque tokens locally.';
+        toast('Nebius response received; post-response validation is still required.');
+        await loadHistory();
+        return;
+      }
       const r=await api('/api/mock-plane/submit',{method:'POST',body:{
         approved:true,approvedContext:state.current.result.candidate,
         entityCount:state.current.entities.length,riskEstimate:state.current.risk,
@@ -207,7 +226,7 @@
   $('refreshReviews').addEventListener('click',loadReviews);
   async function loadReviews(){try{const r=await api('/api/reviews');const pending=r.cases.filter(c=>c.status==='PENDING').length;$('queueBadge').textContent=pending;state.reviews=r.cases;$('reviewRows').innerHTML=r.cases.length?r.cases.map(c=>`<article class="review-card"><div><h3>Review case ${html(c.id.slice(0,8))}… <span class="tag ${c.status==='PENDING'?'yellow':c.status==='APPROVED'?'green':'red'}">${html(c.status)}</span></h3><p>${html(c.reason)} · ${c.attempt_count} failed attempts</p><p>Created ${html(new Date(c.created_at).toLocaleString())} by ${html(c.created_by)}</p>${c.resolved_at?`<p>Resolved ${html(new Date(c.resolved_at).toLocaleString())}</p>`:''}</div><div class="review-actions">${c.status==='PENDING'?`<button class="button primary small" data-review="${html(c.id)}" data-decision="APPROVED">Approve</button><button class="button small" data-review="${html(c.id)}" data-decision="REJECTED">Reject</button>`:''}</div></article>`).join(''):'<p class="empty">No review cases are awaiting action. Validation failures create durable cases when the fail-closed policy is triggered.</p>';$('reviewRows').querySelectorAll('[data-review]').forEach(b=>b.addEventListener('click',()=>resolveReview(b.dataset.review,b.dataset.decision)));}catch(e){$('reviewRows').innerHTML=`<p class="empty">${html(e.message)}</p>`;}}
   async function resolveReview(id,decision){const note=window.prompt(`Optional metadata-only decision note for ${decision.toLowerCase()}:`,'');if(note===null)return;try{await api(`/api/reviews/${encodeURIComponent(id)}/decision`,{method:'POST',body:{decision,note}});toast(`Case ${decision.toLowerCase()}.`);loadReviews();loadAnalytics();}catch(e){toast(e.message,true);}}
-  async function loadProviders(){try{const r=await api('/api/providers');const markup=r.providers.map(p=>{const stateLabel=p.state==='planned / not configured'?'Not configured':p.state==='planned / allowlist interface only'?'Allowlist validation only':p.state;return `<div class="provider-row"><div><b>${html(p.name)}</b><small>${html(p.id)} · configured: ${p.configured?'yes':'no'}</small></div><span class="provider-status">${html(stateLabel)}</span></div>`;}).join('');for(const id of ['providerList','shadowProviders','securityProviders'])if($(id))$(id).innerHTML=markup;}catch(e){$('providerList').textContent=e.message;}}
+  async function loadProviders(){try{const r=await api('/api/providers');state.nebiusConfigured=Boolean(r.providers.find(p=>p.id==='nebius')?.configured);state.tavilyConfigured=Boolean(r.providers.find(p=>p.id==='tavily')?.configured);const markup=r.providers.map(p=>{const stateLabel=p.state==='planned / not configured'?'Not configured':p.state==='planned / allowlist interface only'?'Allowlist validation only':p.state;return `<div class="provider-row"><div><b>${html(p.name)}</b><small>${html(p.id)} · configured: ${p.configured?'yes':'no'}</small></div><span class="provider-status">${html(stateLabel)}</span></div>`;}).join('');for(const id of ['providerList','shadowProviders','securityProviders'])if($(id))$(id).innerHTML=markup;if($('retrievalEnabled'))$('retrievalEnabled').disabled=!state.tavilyConfigured;if($('responseInput'))$('responseInput').placeholder=state.nebiusConfigured?'Nebius responses appear here or paste a response containing this request’s opaque tokens to exercise validation and authorized restoration.':'No external AI provider is connected. Paste a response containing this request’s opaque tokens to exercise validation and authorized restoration.';}catch(e){$('providerList').textContent=e.message;}}
   async function loadSecurityModel(){try{const r=await api('/api/security-model');const acceptance=r.acceptanceStatus==='pending manual/automated test execution'?'Control checks available':r.acceptanceStatus;$('securityModel').innerHTML=[['Control status',acceptance],['Prompt text','Session-only client processing'],['Mappings','Session-only client processing'],['Boundary payload persisted',String(r.mockExternalPlane.persistsPayload)],['External provider call',String(r.mockExternalPlane.providerCall)],['Controls',r.controls.join(' · ')]].map(([k,v])=>`<div class="summary-row"><span>${html(k)}</span><b>${html(v)}</b></div>`).join('');}catch(e){$('securityModel').textContent=e.message;}}
   $('scanShadow').addEventListener('click',()=>{const text=$('shadowInput').value;const tools=['ChatGPT','Claude','Gemini','Copilot','Perplexity','DeepSeek','Grok'];const found=tools.filter(t=>new RegExp(`\\b${t}\\b`,'i').test(text));$('shadowResult').innerHTML=`<b>${found.length?`${found.length} possible tool reference(s)`:'No configured tool names found'}</b><br>${found.length?found.map(html).join(', '):'Inventory scan has no matches; this is not a complete discovery.'}<br><span class="section-caption">Inventory heuristic · not an endpoint or device inventory.</span>`;});
   $('checkOfficialUrl').addEventListener('click',async()=>{try{const r=await api('/api/interfaces/tavily/validate',{method:'POST',body:{url:$('officialUrl').value.trim()}});$('officialResult').textContent=`${r.allowed?'ALLOWLIST MATCH':'NOT ALLOWLISTED'} · external lookup: no · ${r.message}`;}catch(e){$('officialResult').textContent=e.message;}});
