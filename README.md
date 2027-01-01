@@ -39,7 +39,21 @@ Demo passwords can be overridden in `.env` before first database creation. Exist
 - Employee Workspace with browser-local detection and transformation, a server-issued request ID, request-scoped unique tokens, pre-send approval bound to the exact transformed payload, response validation, and authorised browser-local restoration. The prototype uses a pasted response; it does not call a live model.
 - Activity History, Privacy Reports, Admin Overview, Risk Monitoring, Employees, AI Tools & Policies, TwinScore Analytics, Audit Logs, Security Architecture, Shadow AI, a local Relationship Graph, provider status, and a functioning Human Review Queue.
 - Local recognizers for email, phone, SSN-like values, account references, dates, US/UK postal codes, selected regions, statutes/regulations, organization dictionary terms, and contextually-described people. Findings contain span offsets, confidence, sensitivity, action, and recommendation.
-- Money is scalar-transformed before entity substitution. A deterministic shared scalar applies to eligible monetary amounts in one prompt; dates, percentages, statutory limits, and non-currency unit counts are preserved. Amount transformations are estimates and can change downstream meaning.
+- Money is fictionalized before entity substitution. Canonical transformations tokenize eligible amounts with `[FIN_01]`-style tokens by default; `{ moneyMode: 'scale' }` applies one deterministic shared scalar instead so arithmetic ratios survive, and `{ moneyMode: 'preserve' }` leaves amounts untouched. Statutory limits, percentages, dates, and unit counts are excluded from monetary changes.
+- The context-aware engine also emits relationship metadata for connected people, organizations, accounts, regions, and amounts, plus separate currency-normalization and preservation reports. Request IDs or request-scoped assigners produce backend-safe `[TYPE_SCOPE_NNN]` tokens.
+
+### Context-aware transformation engine
+
+`Privacy.transform(prompt, options)` returns a sanitised prompt plus mappings, preserved spans, money metadata, relationship links, and a token manifest. It replaces only detected sensitive entities; ordinary numbers, dates, percentages, section references, and protected semantic spans are left intact.
+
+- Default canonical tokens: `[ORG_01]`, `[PERSON_01]`, `[ID_01]`, `[FIN_01]`, `[EMAIL_01]`, etc. Repeated values reuse the same token; different values get different tokens.
+- Request-scoped mode: pass `requestId` (a 32-hex UUID is recommended) or a `tokenForEntity` / `tokenForMoney` pair. Tokens become `[TYPE_SCOPE_NNN]` and can be validated by the existing pre-send workflow.
+- Money: default canonical output tokenizes amounts. Use `{ moneyMode: 'scale' }` for one shared scalar (ratios preserved) or `{ moneyMode: 'preserve' }` to leave amounts untouched.
+- Currency: `Privacy.normalizeCurrency(text, { currencyStyle: 'code' | 'preserve' })` formats/normalizes currency symbols or ISO codes without scaling. `Privacy.fictionalizeMoney(text, { scalar })` fictionalizes without normalizing. `transform` keeps these concerns in separate metadata and pipeline steps.
+- Type-aware preservation: dates, percentages, statutory/legal limits, regulations, unit counts, and durations are preserved and excluded from monetary scaling.
+- Legacy compatibility: `Privacy.transformLegacy(text, options)` keeps the previous descriptive placeholders and scalar money behavior.
+
+The engine is available as `public/transformation-engine.js`; `public/privacy-engine.js` re-exports it.
 - Independent attacker and tenant-accumulation heuristics work on local text or synthetic/coarse metadata only. They are illustrative simulations, not actual re-identification tests.
 - Three candidate generation attempts each run privacy and utility checks. If all three fail, output is blocked and a metadata-only review case is durably created. A reviewer or admin can approve or reject it.
 - SQLite-backed migrations, salted password hashes, HTTP-only/SameSite sessions, role checks, CSRF/origin checks, input bounds, structured errors, metadata audit records, and same-origin-only API serving.

@@ -5,6 +5,19 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  const TOKEN_FAMILY = {
+    US_SSN: 'ID',
+    ORGANIZATION: 'ORG',
+    ORG_DICTIONARY: 'ORG',
+    CONTEXTUAL_PERSON: 'PERSON',
+    PERSON: 'PERSON',
+    ACCOUNT_ID: 'ID',
+    FINANCIAL_IDENTIFIER: 'ID',
+    FINANCIAL_ACCOUNT: 'ID',
+    MONEY: 'FIN',
+    FINANCIAL_VALUE: 'FIN'
+  };
+
   function create(requestId) {
     if (typeof requestId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9-]{27}$/i.test(requestId)) {
       throw new TypeError('A server-issued request ID is required.');
@@ -17,7 +30,7 @@
       if (typeof type !== 'string' || typeof original !== 'string' || !original.length) {
         throw new TypeError('Token assignment requires an entity type and original value.');
       }
-      const safeType = type.replace(/[^A-Z0-9_]/gi, '_').toUpperCase();
+      const safeType = (TOKEN_FAMILY[type] || type).replace(/[^A-Z0-9_]/gi, '_').toUpperCase();
       const key = `${safeType}\u0000${original}`;
       const existing = assigned.get(key);
       if (existing) return existing;
@@ -29,7 +42,7 @@
 
     return {
       forEntity: entity => tokenFor(entity.type, entity.label),
-      forMoney: original => tokenFor('MONEY', original),
+      forMoney: original => tokenFor('FIN', original),
       records: () => [...byToken.values()].map(record => ({ ...record })),
       manifest: () => [...byToken.values()].map(({ token, type }) => ({ token, type })),
       reset() {
