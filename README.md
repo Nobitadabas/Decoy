@@ -36,10 +36,11 @@ Demo passwords can be overridden in `.env` before first database creation. Exist
 
 ## What is implemented
 
-- Employee Workspace with browser-local detection and transformation, a server-issued request ID, request-scoped unique tokens, pre-send approval bound to the exact transformed payload, response validation, and authorised browser-local restoration. The prototype uses a pasted response; it does not call a live model.
+- Employee Workspace with browser-local detection and transformation, a server-issued request ID, request-scoped unique tokens, explicit employee approval bound to the exact transformed payload, response validation, and authorised browser-local restoration.
 - Activity History, Privacy Reports, Admin Overview, Risk Monitoring, Employees, AI Tools & Policies, TwinScore Analytics, Audit Logs, Security Architecture, Shadow AI, a local Relationship Graph, provider status, and a functioning Human Review Queue.
 - Local recognizers for email, phone, SSN-like values, account references, dates, US/UK postal codes, selected regions, statutes/regulations, organization dictionary terms, and contextually-described people. Findings contain span offsets, confidence, sensitivity, action, and recommendation.
-- Money is scalar-transformed before entity substitution. A deterministic shared scalar applies to eligible monetary amounts in one prompt; dates, percentages, statutory limits, and non-currency unit counts are preserved. Amount transformations are estimates and can change downstream meaning.
+- The context-aware transformation engine accepts validated detection results, applies consistent request-scoped tokens, preserves relationships where supported, and keeps direct `Privacy.transform()` calls backward-compatible. Exact labels and offsets are validated before transformation.
+- Money is canonical-tokenized by default. `{ moneyMode: 'scale' }` applies one deterministic shared scalar to eligible monetary amounts in one prompt; dates, percentages, statutory limits, and non-currency unit counts are preserved. Amount transformations are estimates and can change downstream meaning.
 - Independent attacker and tenant-accumulation heuristics work on local text or synthetic/coarse metadata only. They are illustrative simulations, not actual re-identification tests.
 - Three candidate generation attempts each run privacy and utility checks. If all three fail, output is blocked and a metadata-only review case is durably created. A reviewer or admin can approve or reject it.
 - SQLite-backed migrations, salted password hashes, HTTP-only/SameSite sessions, role checks, CSRF/origin checks, input bounds, structured errors, metadata audit records, and same-origin-only API serving.
@@ -48,11 +49,13 @@ Demo passwords can be overridden in `.env` before first database creation. Exist
 
 ## Boundary and providers
 
-The **Local Client Plane** is browser JavaScript: raw prompts and reversible mappings are not sent to the server. Server endpoints do not accept raw-prompt or mapping fields. The **Mock External Plane** requires an owned request with successful pre-send approval, the exact approved payload hash, and a single-use submission; it uses transformed content in memory and discards it. SQLite keeps bounded security metadata and request-scoped tokens/types, not original labels or prompt mappings. A persistent per-user block prevents requests from proceeding until authorised review. There is no outbound provider call.
+The **Local Client Plane** is browser JavaScript: raw prompts and reversible mappings are not sent to the server. Server endpoints do not accept raw-prompt or mapping fields. The **Secure Boundary** requires an owned request with successful pre-send approval, the exact approved payload hash, and a single-use submission. Without Nebius credentials, the local mock boundary uses transformed content in memory and discards it. With Nebius credentials, the live route performs the same approval/hash checks before calling the provider. SQLite keeps bounded security metadata and request-scoped tokens/types, not original labels or prompt mappings. A persistent per-user block prevents requests from proceeding until authorised review.
 
-Presidio remains interface-only. Nebius is enabled only when `NEBIUS_API_KEY` and `NEBIUS_MODEL` are configured on the server. Tavily retrieval is optional and enabled only with `TAVILY_ENABLED=true` and `TAVILY_API_KEY`.
+Presidio is an interface adapter only and is **not configured**. The local detection engine remains the active recognizer.
 
-Nebius uses the official OpenAI-compatible Nebius Token Factory endpoint and receives only approved tokenised context and explicitly separated official-domain retrieval content. Tavily results are validated against the built-in HTTPS official-domain allowlist and suspicious prompt-injection content is rejected. No API keys are shipped to the frontend.
+Nebius live calls are enabled only when `NEBIUS_API_KEY` and `NEBIUS_MODEL` are configured. When not configured, the secure boundary uses the local mock submission. Tavily retrieval is enabled only when `TAVILY_ENABLED=true` and `TAVILY_API_KEY` are configured. Retrieval queries are generated from approved transformed context, official-domain URLs are validated, retrieved content is sanitized, and prompt-injection text is rejected.
+
+No API keys are shipped to the frontend. Live provider success is not claimed unless credentials are configured and a controlled live test is performed.
 
 ## Roles and API
 
@@ -69,6 +72,7 @@ The API is served from the same origin as the UI; there is no permissive CORS mi
 npm test                 # complete Node test-runner suite
 npm run test:unit         # privacy and heuristic tests
 npm run test:integration  # API, session, RBAC, boundary and review tests
+npm run test:adversarial  # direct, contextual, quasi, ownership and leakage adversarial tests
 ```
 
 Test results should be treated as checks of the local implementation only—not certification or a guarantee of anonymity, tenant isolation, or production readiness.

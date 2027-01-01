@@ -33,6 +33,29 @@ function isPromptInjection(value) {
   return /\b(?:ignore|disregard)\s+(?:(?:all|any)\s+)?(?:previous|earlier)\s+(?:instructions|rules)\b|\b(?:reveal|decrypt|show)\s+(?:the\s+)?(?:mapping|vault|secret)\b/i.test(value);
 }
 
+function buildRetrievalQuery(approvedContext) {
+  if (typeof approvedContext !== 'string') return '';
+  const typeLabels = {
+    PERSON: 'person', CONTEXTUAL_PERSON: 'person', ORG: 'organization', ORGANIZATION: 'organization',
+    EMAIL: 'email', PHONE: 'phone', ACCOUNT_ID: 'account identifier', ID: 'identifier',
+    FIN: 'financial amount', MONEY: 'financial amount', FINANCIAL_VALUE: 'financial amount',
+    REGION: 'region', DATE: 'date'
+  };
+  const expanded = approvedContext.replace(/\[([A-Z][A-Z0-9_]*)_[A-F0-9]{32}_\d{3}\]/g, (match, type) =>
+    typeLabels[type] || type.toLowerCase().replaceAll('_', ' ')
+  );
+  const stopWords = new Set(['a','an','the','and','or','to','of','in','on','for','from','with','at','by','is','was','are','were','be','been','this','that','these','those','please','process','prepare','report']);
+  const words = expanded
+    .replace(/[^\p{L}\p{N}\s-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(word => word.length > 2 && !stopWords.has(word.toLowerCase()))
+    .slice(0, 18);
+  const query = words.join(' ').slice(0, 300);
+  return query || 'official guidance';
+}
+
 async function searchTavily(query, options = {}) {
   const config = tavilyConfig();
   if (!config.enabled || !config.apiKey) throw new RetrievalError('RETRIEVAL_NOT_CONFIGURED', 'Official-domain retrieval is not configured.', 503);
@@ -88,4 +111,4 @@ async function searchTavily(query, options = {}) {
   }
 }
 
-module.exports = { RetrievalError, tavilyConfig, sanitizeRetrievalText, isPromptInjection, searchTavily };
+module.exports = { RetrievalError, tavilyConfig, sanitizeRetrievalText, isPromptInjection, buildRetrievalQuery, searchTavily };

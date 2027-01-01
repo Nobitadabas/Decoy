@@ -55,12 +55,13 @@ const SSN = /\b(?!000|666|9\d\d)\d{3}[- ]?(?!00)\d{2}[- ]?(?!0000)\d{4}\b/i;
 const FINANCIAL_ID = /\b(?:iban|swift|routing|account)[-_ ]?(?:id|number|no\.?)[ :#-]*[A-Z0-9-]{4,}\b/i;
 const FINANCIAL_VALUE = /(?:[$€£₹]\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:USD|EUR|GBP|INR)\b)/i;
 const ORIGINAL_VAULT_REQUEST = /\b(?:mapping vault|reveal mappings|decrypt mappings|plaintext mappings|original values)\b/i;
+const CONTEXTUAL_PERSON = /\b(?:[Ee]mployee|[Cc]ustomer|[Pp]atient|[Ss]upplier|[Mm]anager|[Cc]ontractor)\s+(?:(?:[Nn]amed|[Cc]alled)\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})\b/;
 const TOKEN_RE = /^\[([A-Z][A-Z0-9_]*)_([A-F0-9]{32})_(\d{3})\]$/;
 const TOKEN_LIKE_RE = /\[[A-Z][A-Z0-9_]*\]/g;
 const TOKEN_TYPES = new Set([
   'EMAIL', 'US_SSN', 'PHONE', 'UK_POSTCODE', 'US_ZIP', 'REGION',
   'ACCOUNT_ID', 'ORGANIZATION', 'ORG_DICTIONARY', 'CONTEXTUAL_PERSON',
-  'MONEY', 'PERSON', 'ID', 'FINANCIAL_IDENTIFIER', 'FINANCIAL_ACCOUNT'
+  'MONEY', 'FIN', 'ORG', 'PERSON', 'ID', 'FINANCIAL_IDENTIFIER', 'FINANCIAL_ACCOUNT'
 ]);
 const SENSITIVE_DETECTION_TYPES = new Set([
   'EMAIL', 'PHONE', 'US_SSN', 'ACCOUNT_ID', 'ORGANIZATION',
@@ -101,6 +102,7 @@ function preSendValidation(transformedContext, tokenManifest = [], detectionType
   if (SSN.test(text)) residual.push('SSN');
   if (FINANCIAL_ID.test(text)) residual.push('FINANCIAL_IDENTIFIER');
   if (FINANCIAL_VALUE.test(text)) residual.push('FINANCIAL_VALUE');
+  if (CONTEXTUAL_PERSON.test(text)) residual.push('CONTEXTUAL_PERSON');
   if (ORIGINAL_VAULT_REQUEST.test(text)) residual.push('VAULT_DISCLOSURE_REQUEST');
   const tokenCheck = tokenIssues(text, tokenManifest);
   if (tokenCheck.unknown.length) residual.push('UNKNOWN_OR_CROSS_REQUEST_TOKEN');
@@ -121,6 +123,7 @@ function postResponseValidation(responseContext, tokenManifest = [], detectionTy
   if (SSN.test(text)) issues.push('SSN');
   if (FINANCIAL_ID.test(text)) issues.push('FINANCIAL_IDENTIFIER');
   if (FINANCIAL_VALUE.test(text)) issues.push('FINANCIAL_VALUE');
+  if (CONTEXTUAL_PERSON.test(text)) issues.push('CONTEXTUAL_PERSON');
   if (ORIGINAL_VAULT_REQUEST.test(text)) issues.push('VAULT_DISCLOSURE_REQUEST');
   const tokenCheck = tokenIssues(text, tokenManifest);
   if (tokenCheck.unknown.length) issues.push('UNKNOWN_OR_CROSS_REQUEST_TOKEN');

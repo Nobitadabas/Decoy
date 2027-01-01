@@ -24,7 +24,7 @@ function createApp({db}) {
     res.set('X-Content-Type-Options','nosniff');
     res.set('Referrer-Policy','no-referrer');
     res.set('X-Frame-Options','DENY');
-    res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+    res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:5055; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
     next();
   });
   app.use(express.json({limit:'10kb',strict:true}));

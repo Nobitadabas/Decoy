@@ -5,7 +5,7 @@ const TokenAssigner = require('../public/token-assigner');
 
 test('money uses one shared deterministic scalar before entity replacement', () => {
   const source='Acme Corporation revenue is $2,400,000 and costs are $1,200,000.';
-  const a=Privacy.transform(source), b=Privacy.transform(source);
+  const a=Privacy.transformLegacy(source), b=Privacy.transformLegacy(source);
   assert.equal(a.scalar,b.scalar);
   assert.equal(a.text,b.text);
   const values=[...a.text.matchAll(/\$([\d,]+(?:\.\d+)?)/g)].map(m=>Number(m[1].replaceAll(',','')));
@@ -18,7 +18,7 @@ test('money uses one shared deterministic scalar before entity replacement', () 
 
 test('percentages, dates, statutory limits, and unit counts are not scaled', () => {
   const source='Revenue of $1,000 for 12% margin on 2026-03-15; statutory limit of $500 applies to 24 units; legal cap is $250.';
-  const result=Privacy.transform(source);
+  const result=Privacy.transform(source,{moneyMode:'scale'});
   assert.match(result.text,/12%/);
   assert.match(result.text,/2026-03-15/);
   assert.match(result.text,/statutory limit of \$500/);
@@ -37,6 +37,18 @@ test('recognizers expose location, confidence, sensitivity, action, and recommen
   assert.equal(found.find(e=>e.type==='EMAIL').action,'pseudonymize');
 });
 
+test('bare contextual person names expose exact source positions', () => {
+  const text='Please process customer Alex Morgan, email alex@example.test.';
+  const finding=Privacy.detect(text).find(e=>e.type==='CONTEXTUAL_PERSON');
+  assert.ok(finding);
+  assert.equal(finding.label,'Alex Morgan');
+  assert.equal(finding.start,24);
+  assert.equal(finding.end,35);
+  assert.equal(text.slice(finding.start,finding.end),'Alex Morgan');
+  const transformed=Privacy.transform(text,{tokenForEntity:e=>`[${e.type}_TEST_001]`});
+  assert.doesNotMatch(transformed.text,/Alex Morgan/);
+});
+
 test('three candidate generations occur and failed validation blocks output for review', () => {
   const result=Privacy.generateCandidates('Synthetic revenue is $2,000 for Northstar Health.',{forceFail:true});
   assert.equal(result.status,'blocked');
@@ -46,15 +58,15 @@ test('three candidate generations occur and failed validation blocks output for 
 });
 
 test('email pseudonymization removes the detectable original identifier', () => {
-  const result=Privacy.transform('Contact demo.user@corp.example for Acme Corporation.');
+  const result=Privacy.transformLegacy('Contact demo.user@corp.example for Acme Corporation.');
   assert.doesNotMatch(result.text,/demo\.user@corp\.example/i);
   assert.match(result.text,/email pseudonym/i);
   assert.equal(Privacy.privacyUtilityValidate('Contact demo.user@corp.example for Acme Corporation.',result.text).privacyPassed,true);
 });
 
 test('regional generalization control changes only the local replacement style', () => {
-  assert.match(Privacy.transform('London',{generalizeRegions:true}).text,/region generalized/);
-  assert.match(Privacy.transform('London',{generalizeRegions:false}).text,/region token/);
+  assert.match(Privacy.transformLegacy('London',{generalizeRegions:true}).text,/region generalized/);
+  assert.match(Privacy.transformLegacy('London',{generalizeRegions:false}).text,/region token/);
 });
 
 test('request-scoped tokens are unique across entities and stable for repeats', () => {
