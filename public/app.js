@@ -43,7 +43,7 @@
     if(!['GET','HEAD'].includes(method))headers['X-Decoy-Request']='1';
     const res=await fetch(path,{...options,method,headers,credentials:'same-origin',cache:'no-store'});
     const data=await res.json().catch(()=>({error:{message:'Unexpected server response.'}}));
-    if(!res.ok)throw Object.assign(new Error(data.error?.message||`Request failed (${res.status})`),{status:res.status,code:data.error?.code});
+    if(!res.ok)throw Object.assign(new Error(data.error?.message||data.message||`Request failed (${res.status})`),{status:res.status,code:data.error?.code||data.code,attemptCount:data.attemptCount??data.error?.attemptCount,blocked:data.blocked??data.error?.blocked});
     return data;
   }
   function showApp(user){state.user=user;$('loginScreen').classList.add('hidden');$('appShell').classList.remove('hidden');$('userName').textContent=user.displayName;$('rolePill').textContent=user.role;applyAccess();goto('workspace');loadProviders();loadWorkspaceData();}
@@ -51,68 +51,185 @@
   function goto(name){if(!ACCESS[state.user?.role]?.has(name)){toast('This view is unavailable for your role.',true);return;}$('viewTitle').textContent=TITLES[name]||'Workspace';document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===`view-${name}`));document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(name==='history')loadHistory();if(name==='overview'||name==='analytics'||name==='risk')loadAnalytics();if(name==='reviews')loadReviews();if(name==='audit')loadAudit();if(name==='employees')loadEmployees();if(name==='security')loadSecurityModel();}
   document.querySelectorAll('.nav-item').forEach(b=>b.addEventListener('click',()=>goto(b.dataset.view)));
   $('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginError').textContent='';try{const {user}=await api('/api/login',{method:'POST',body:{username:$('username').value.trim(),password:$('password').value}});showApp(user);}catch(err){$('loginError').textContent=err.message;}});
-  $('logoutButton').addEventListener('click',async()=>{try{await api('/api/logout',{method:'POST',body:{}});}catch{}state.user=null;$('appShell').classList.add('hidden');$('loginScreen').classList.remove('hidden');$('password').value='';});
+  $('logoutButton').addEventListener('click',async()=>{try{await DecoyVault.clearCurrentUser();await api('/api/logout',{method:'POST',body:{}});state.user=null;state.current=null;$('appShell').classList.add('hidden');$('loginScreen').classList.remove('hidden');$('password').value='';}catch(err){toast(`Sign out could not clear local vault data: ${err.message}`,true);}});
   async function restoreSession(){try{const {user}=await api('/api/me');showApp(user);}catch{$('loginScreen').classList.remove('hidden');}}
   $('loadExample').addEventListener('click',()=>{$('promptInput').value='Northstar Health expects revenue of $2,400,000 from 1,200 customers. Employee named Jordan Lee in London is preparing the GDPR review by 2026-03-15; the statutory limit is 30 days and the forecast margin is 12%.';updateChars();});
-  $('clearPrompt').addEventListener('click',()=>{$('promptInput').value='';updateChars();$('decoyOutput').textContent='Your validated fictionalized context appears here.';$('decoyOutput').classList.add('placeholder');$('payloadPreview').textContent='Nothing approved for the boundary.';$('payloadPreview').classList.add('placeholder');$('submitMock').disabled=true;state.current=null;});
+  $('clearPrompt').addEventListener('click',async()=>{const requestId=state.current?.requestContext?.requestId;$('promptInput').value='';$('responseInput').value='';$('restoredOutput').textContent='No response restored.';$('restoredOutput').classList.add('placeholder');$('restoreResponse').disabled=true;$('responseInput').disabled=true;$('restoreStatus').textContent='A submitted request and successful response validation are required.';updateChars();$('decoyOutput').textContent='Your validated fictionalized context appears here.';$('decoyOutput').classList.add('placeholder');$('payloadPreview').textContent='Nothing approved for the boundary.';$('payloadPreview').classList.add('placeholder');$('submitMock').disabled=true;state.current=null;if(requestId){try{await DecoyVault.deleteCollection(requestId);}catch(err){toast(`Local vault collection was not deleted: ${err.message}`,true);}}});
   $('promptInput').addEventListener('input',updateChars);
   function updateChars(){$('charCount').textContent=`${$('promptInput').value.length.toLocaleString()} characters`;}
   $('processButton').addEventListener('click',processPrompt);
   $('regenerateButton').addEventListener('click',processPrompt);
   function estimateRisk(entities){const w={critical:35,high:22,medium:11,low:3};return Math.min(100,entities.reduce((n,e)=>n+(w[e.sensitivity]||6),0));}
   function options(){return{dictionary:$('dictionarySelect').value,scaleMoney:$('scaleToggle').checked,generalizeRegions:$('generalizeToggle').checked,customTerms:[]};}
-  function vaultTokenForEntity(entity) {
-    const type=(entity.type||'SENSITIVE').replace(/[^A-Z0-9]/gi,'_').toUpperCase();
-    return `[${type}_01]`;
+  function sensitiveDetectionTypes(text) {
+    return [...new Set(DecoyPrivacy.detect(text,options().dictionary,options().customTerms)
+      .filter(entity=>['critical','high'].includes(entity.sensitivity)&&entity.action!=='preserve')
+      .map(entity=>entity.type))];
   }
-  async function createLocalSecurityRequest(raw,entities,result) {
-    const requestId=crypto.randomUUID();
-    await api('/api/security/requests',{method:'POST',body:{requestId}});
-    const replacements={
-      EMAIL:'[email pseudonym]',PHONE:'+1-555-0100',US_SSN:'[identifier removed]',
-      UK_POSTCODE:'[region generalized]',US_ZIP:'[region generalized]',REGION:'[region generalized]',
-      ORGANIZATION:'Organization A',ORG_DICTIONARY:'Organization A',CONTEXTUAL_PERSON:'Person A',
-      ACCOUNT_ID:'Record A'
-    };
-    const mappings=entities.filter(e=>e.action!=='preserve').map(entity=>({
-      token:replacements[entity.type]||vaultTokenForEntity(entity),
-      original:entity.label,
-      entityType:entity.type
-    }));
-    await DecoyVault.storeCollection(requestId,state.user.username,mappings);
-    state.current.requestId=requestId;
+  async function createLocalSecurityRequest() {
+    const context=await api('/api/security/requests',{method:'POST',body:{}});
+    return {context,assigner:DecoyTokenAssigner.create(context.requestId)};
   }
   async function recordOperation(data){try{const saved=await api('/api/operations',{method:'POST',body:{entityCount:data.entityCount,riskEstimate:data.riskEstimate,transformCount:data.transformCount,status:data.status,payloadBytes:data.payloadBytes||0}});state.lastOperation=saved.id;}catch(err){toast(`Metadata record was not saved: ${err.message}`,true);}}
-  async function processPrompt(){const raw=$('promptInput').value;if(!raw.trim()){toast('Enter synthetic demo text first.',true);return;}$('processButton').disabled=true;$('scanStatus').textContent='SCANNING';try{const result=DecoyPrivacy.generateCandidates(raw,options());state.current={raw,entities:result.attempts[0].transform.entities,attempts:result.attempts,result,risk:estimateRisk(result.attempts[0].transform.entities)};renderScan(state.current);if(result.status==='blocked'){await createReviewCase();await recordOperation({entityCount:state.current.entities.length,riskEstimate:state.current.risk,transformCount:0,status:'REVIEW_PENDING'});toast('All three candidates failed. Output blocked; durable review case created.',true);}else{await createLocalSecurityRequest(raw,state.current.entities,result);renderCandidate(result);await recordOperation({entityCount:state.current.entities.length,riskEstimate:state.current.risk,transformCount:result.transform.transformations,status:'LOCAL_ONLY'});}$('reportRisk').textContent=`${state.current.risk}/100`;$('reportEntities').textContent=state.current.entities.length;$('reportTransforms').textContent=result.transform?.transformations??0;$('reportNote').textContent=result.status==='ready'?'Local heuristic validation ran. This is an estimate, not a guarantee.':'Three candidate attempts failed; no candidate was released.';renderRiskBreakdown();renderGraph(state.current.entities);}catch(err){toast(`Local scan failed: ${err.message}`,true);}finally{$('processButton').disabled=false;}}
-  function renderScan(current){const entities=current.entities;$('riskScore').textContent=current.risk;$('riskBar').style.width=`${current.risk}%`;$('riskRing').querySelector('span').textContent=current.risk;$('scanStatus').textContent='COMPLETE · ESTIMATED';$('findingCount').textContent=`${entities.length} detections · rule/context heuristics · browser-local`;$('findings').innerHTML=entities.length?entities.map(e=>`<tr><td><b>${html(e.label)}</b><br><span class="section-caption">${html(e.type)} · chars ${e.start}–${e.end}</span></td><td>${Math.round(e.confidence*100)}%</td><td>${html(e.sensitivity)}</td><td><span class="tag ${e.action==='preserve'?'neutral':'yellow'}">${html(e.recommendation)}</span></td></tr>`).join(''):'<tr><td colspan="4" class="empty">No configured recognizers matched. Absence of detections is not proof of safety.</td></tr>';const t=current.result.transform;$('transformSummary').innerHTML=`<div class="summary-row"><span>Detections reviewed</span><b>${entities.length}</b></div><div class="summary-row"><span>Proposed transforms</span><b>${t?.transformations??'—'}</b></div><div class="summary-row"><span>Monetary values scaled</span><b>${t?.moneyCount??0} · one shared factor</b></div><div class="summary-row"><span>Dates, rates, units, limits</span><b>Preserved by policy</b></div><div class="summary-row"><span>Recognizer status</span><b>Regex/context · Presidio not configured</b></div>`;if(t?.semanticFlags?.length)$('transformSummary').insertAdjacentHTML('beforeend',`<div class="semantic-warning">${html(t.semanticFlags.join(' '))}</div>`);}
-  function renderCandidate(result){const good=result.status==='ready';$('candidateState').textContent=good?'VALIDATED · ESTIMATED':'BLOCKED';$('candidateState').className=`tag ${good?'green':'red'}`;$('decoyOutput').textContent=good?result.candidate:'Candidate output blocked after three failed attempts.';$('decoyOutput').classList.toggle('placeholder',!good);$('payloadPreview').textContent=good?result.candidate:'No approved candidate available.';$('payloadPreview').classList.toggle('placeholder',!good);$('submitMock').disabled=!good;$('runAttacker').disabled=!good;$('regenerateButton').disabled=!state.current?.raw;const val=result.attempts[result.attempts.length-1]?.validation;$('validationResult').className=`validation-box ${good?'success':'fail'}`;$('validationResult').innerHTML=`<span class="validation-icon">${good?'✓':'!'}</span><span>${good?'Estimated privacy and utility checks passed; independent review still recommended.':'Three actual candidate attempts failed validation. Candidate is blocked and review is required.'}${val?.utility!==undefined?` Estimated utility: ${Math.round(val.utility*100)}%.`:''}</span>`;$('attemptList').innerHTML=result.attempts.map(a=>`<span class="attempt-chip">Attempt ${a.attempt}: ${a.validation.passed?'PASS · estimated':'FAIL · pending review'}</span>`).join('');$('payloadStatus').textContent=good?'Approval action required; mock server discards the payload.':'No payload can be sent.';$('attackerResult').textContent='Run after generating a candidate.';}
-  async function createReviewCase(){try{const c=await api('/api/review-cases',{method:'POST',body:{reason:'Three candidates failed local validation',attemptCount:3}});$('queueBadge').textContent='1';state.current.reviewId=c.id;}catch(err){toast(`Candidate blocked, but review case could not be persisted: ${err.message}`,true);}}
+  async function processPrompt(){
+    const raw=$('promptInput').value;
+    if(!raw.trim()){toast('Enter synthetic demo text first.',true);return;}
+    if(state.current?.raw===raw&&state.current.securityBlocked){toast('This request is blocked pending reviewer/admin action.',true);return;}
+    $('processButton').disabled=true;
+    $('scanStatus').textContent='SCANNING';
+    try{
+      const existing=state.current?.raw===raw&&state.current.requestContext;
+      const request=existing?{context:state.current.requestContext,assigner:state.current.assigner}:await createLocalSecurityRequest();
+      const result=DecoyPrivacy.generateCandidates(raw,{
+        ...options(),
+        tokenForEntity:request.assigner.forEntity,
+        tokenForMoney:request.assigner.forMoney
+      });
+      const entities=result.attempts[0].transform.entities;
+      state.current={
+        raw,entities,attempts:result.attempts,result,risk:estimateRisk(entities),
+        requestContext:request.context,assigner:request.assigner,
+        backendApproved:false,securityBlocked:false,vaultStored:Boolean(existing&&state.current.vaultStored)
+      };
+      renderScan(state.current);
+      if(result.status==='ready'){
+        if(!state.current.vaultStored){
+          await DecoyVault.storeCollection(request.context,request.assigner.records());
+          state.current.vaultStored=true;
+        }
+        try{
+          const approval=await DecoySecurityWorkflow.approveTransformedPayload(
+            api,request.context.requestId,result.candidate,request.assigner.manifest(),sensitiveDetectionTypes(result.candidate)
+          );
+          state.current.backendApproved=approval.validationStatus==='PASS'&&approval.requestId===request.context.requestId;
+          if(!state.current.backendApproved)throw new Error('Backend pre-send validation did not approve this request.');
+        }catch(error){
+          state.current.securityBlocked=error.blocked===true||error.status===423;
+          renderCandidate(result);
+          toast(`Pre-send security validation rejected the candidate: ${error.message}`,true);
+        }
+        renderCandidate(result);
+        await recordOperation({entityCount:entities.length,riskEstimate:state.current.risk,transformCount:result.transform.transformations,status:'LOCAL_ONLY'});
+      }else{
+        renderCandidate(result);
+        toast('Local privacy/utility checks blocked all generated candidates; no payload was approved.',true);
+      }
+      $('reportRisk').textContent=`${state.current.risk}/100`;
+      $('reportEntities').textContent=entities.length;
+      $('reportTransforms').textContent=result.transform?.transformations??0;
+      $('reportNote').textContent=result.status==='ready'&&state.current.backendApproved?'Local checks and backend pre-send validation passed. This is not a guarantee.':'Candidate was not approved for submission.';
+      renderRiskBreakdown();
+      renderGraph(entities);
+    }catch(err){toast(`Local scan or security workflow failed: ${err.message}`,true);}
+    finally{$('processButton').disabled=false;}
+  }
+  function renderScan(current){
+    const entities=current.entities;
+    const transform=current.result.transform;
+    $('riskScore').textContent=current.risk;
+    $('riskBar').style.width=`${current.risk}%`;
+    $('riskRing').querySelector('span').textContent=current.risk;
+    $('scanStatus').textContent='COMPLETE · ESTIMATED';
+    $('findingCount').textContent=`${entities.length} detections · rule/context heuristics · browser-local`;
+    $('findings').innerHTML=entities.length?entities.map(entity=>`<tr><td><b>${html(entity.label)}</b><br><span class="section-caption">${html(entity.type)} · chars ${entity.start}–${entity.end}</span></td><td>${Math.round(entity.confidence*100)}%</td><td>${html(entity.sensitivity)}</td><td><span class="tag ${entity.action==='preserve'?'neutral':'yellow'}">${html(entity.recommendation)}</span></td></tr>`).join(''):'<tr><td colspan="4" class="empty">No configured recognizers matched. Absence of detections is not proof of safety.</td></tr>';
+    $('transformSummary').innerHTML=`<div class="summary-row"><span>Detections reviewed</span><b>${entities.length}</b></div><div class="summary-row"><span>Proposed transforms</span><b>${transform?.transformations??'—'}</b></div><div class="summary-row"><span>Monetary values protected</span><b>${transform?.moneyCount??0} · request-scoped token</b></div><div class="summary-row"><span>Dates, rates, units, limits</span><b>Preserved by policy</b></div><div class="summary-row"><span>Recognizer status</span><b>Regex/context · Presidio not configured</b></div>`;
+    if(transform?.semanticFlags?.length)$('transformSummary').insertAdjacentHTML('beforeend',`<div class="semantic-warning">${html(transform.semanticFlags.join(' '))}</div>`);
+  }
+  function renderCandidate(result){const localPass=result.status==='ready';const good=localPass&&state.current?.backendApproved===true;$('candidateState').textContent=good?'BACKEND APPROVED · LOCAL ESTIMATE':localPass?'AWAITING SECURITY APPROVAL':'BLOCKED';$('candidateState').className=`tag ${good?'green':localPass?'yellow':'red'}`;$('decoyOutput').textContent=localPass?result.candidate:'Candidate output blocked after local privacy/utility validation.';$('decoyOutput').classList.toggle('placeholder',!localPass);$('payloadPreview').textContent=good?result.candidate:'No backend-approved payload available.';$('payloadPreview').classList.toggle('placeholder',!good);$('submitMock').disabled=!good;$('runAttacker').disabled=!localPass;$('regenerateButton').disabled=!state.current?.raw||state.current?.securityBlocked;const val=result.attempts[result.attempts.length-1]?.validation;$('validationResult').className=`validation-box ${good?'success':localPass?'fail':'fail'}`;$('validationResult').innerHTML=`<span class="validation-icon">${good?'✓':'!'}</span><span>${good?'Local checks and backend pre-send validation passed; this is not a guarantee.':localPass?'Candidate failed or awaits backend security approval; it cannot be submitted.':'Local privacy/utility checks blocked all candidates.'}${val?.utility!==undefined?` Estimated utility: ${Math.round(val.utility*100)}%.`:''}</span>`;$('attemptList').innerHTML=result.attempts.map(a=>`<span class="attempt-chip">Attempt ${a.attempt}: ${a.validation.passed?'PASS · estimated':'FAIL · local heuristic'}</span>`).join('');$('payloadStatus').textContent=good?'Request-scoped pre-send approval is bound to this exact payload.':'No payload can be sent without backend approval.';$('attackerResult').textContent='Run after generating a candidate.';}
   $('submitMock').addEventListener('click',async()=>{
-    if(!state.current?.result?.candidate)return;
+    if(!state.current?.result?.candidate||!state.current.backendApproved)return;
     const live=state.nebiusConfigured;
-    const ok=window.confirm(live?'Send only the approved tokenised candidate to Nebius?':'Send only the transformed candidate to the local mock boundary? It will not be sent to a provider.');
+    const ok=window.confirm(live?'Send only the request-scoped, backend-approved transformed candidate to Nebius?':'Send only the request-scoped, backend-approved transformed candidate to the local mock boundary? No provider is connected.');
     if(!ok)return;
     try{
       const t=state.current.result.transform;
-      if(!live){
-        const r=await api('/api/mock-plane/submit',{method:'POST',body:{approved:true,approvedContext:state.current.result.candidate,entityCount:state.current.entities.length,riskEstimate:state.current.risk,transformCount:t.transformations,requestId:state.current.requestId}});
-        $('payloadStatus').textContent=`${r.status}. Payload not persisted; no provider called.`;
-        toast('Mock boundary accepted metadata; provider call: none.');
-      }else{
-        const requestTokens=[...state.current.result.candidate.matchAll(/\[([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\]/g)].map(match=>match[0]);
-        const r=await api('/api/providers/nebius/chat',{method:'POST',body:{requestId:state.current.requestId,approved:true,approvedContext:state.current.result.candidate,requestTokens,retrievalEnabled:Boolean($('retrievalEnabled')?.checked&&state.tavilyConfigured)}});
-        const authorization=await api('/api/security/restoration/authorize',{method:'POST',body:{requestId:state.current.requestId}});
-        if(!authorization.authorized)throw new Error('Validated response could not be authorised for restoration.');
-        const restored=await DecoyVault.restoreResponse(r.responseContext,state.current.requestId,state.user.username);
-        $('decoyOutput').textContent=restored.restored;
-        $('payloadStatus').textContent=`${r.status}. Validated response restored locally; payload was not persisted.`;
-        toast('Nebius response passed validation and was restored locally.');
+      if(live){
+        const r=await api('/api/providers/nebius/chat',{method:'POST',body:{
+          requestId:state.current.requestContext.requestId,
+          approved:true,
+          approvedContext:state.current.result.candidate,
+          detectionTypes:sensitiveDetectionTypes(state.current.result.candidate),
+          retrievalEnabled:Boolean($('retrievalEnabled')?.checked&&state.tavilyConfigured)
+        }});
+        state.current.submitted=true;
+        $('responseInput').disabled=false;
+        $('restoreResponse').disabled=false;
+        $('responseInput').value=r.responseContext;
+        $('payloadStatus').textContent=`${r.status}. Provider response received; it must pass post-response validation before restoration.`;
+        $('restoreStatus').textContent='Response received. Validate it and restore opaque tokens locally.';
+        toast('Nebius response received; post-response validation is still required.');
+        await loadHistory();
+        return;
       }
+      const r=await api('/api/mock-plane/submit',{method:'POST',body:{
+        approved:true,approvedContext:state.current.result.candidate,
+        entityCount:state.current.entities.length,riskEstimate:state.current.risk,
+        transformCount:t.transformations,requestId:state.current.requestContext.requestId
+      }});
+      state.current.submitted=true;
+      $('payloadStatus').textContent=`${r.status}. Payload not persisted; no provider called.`;
+      $('responseInput').disabled=false;
+      $('restoreResponse').disabled=false;
+      $('restoreStatus').textContent='Paste a response from an authorized provider workflow; no provider is connected here.';
+      toast('Mock boundary accepted the validated request; provider call: none.');
       await loadHistory();
     }catch(err){toast(err.message,true);}
   });
+  $('restoreResponse').addEventListener('click',async()=>{
+    const current=state.current;
+    const response=$('responseInput').value;
+    if(!current?.submitted||!current.requestContext){toast('Submit a backend-approved request first.',true);return;}
+    $('restoreResponse').disabled=true;
+    $('restoreStatus').textContent='Validating response before local restoration…';
+    try{
+      const detected=sensitiveDetectionTypes(response);
+      const restored=await DecoySecurityWorkflow.validateAndRestore(
+        api,DecoyVault,current.requestContext.requestId,response,detected
+      );
+      $('restoredOutput').textContent=restored.restored;
+      $('restoredOutput').classList.remove('placeholder');
+      $('restoreStatus').textContent=restored.missingTokens.length
+        ?`Restored locally. ${restored.missingTokens.length} mapping token(s) were absent from the response.`
+        :'Response passed validation and was restored locally.';
+      toast('Response validated; local restoration completed.');
+    }catch(err){
+      $('restoreStatus').textContent=`Response not restored: ${err.message}`;
+      toast(`Response validation/restoration failed: ${err.message}`,true);
+    }finally{$('restoreResponse').disabled=false;}
+  });
   $('runAttacker').addEventListener('click',()=>{if(!state.current?.result?.candidate)return;const out=DecoyAttacker.evaluate(state.current.result.candidate,state.current.entities);$('attackerResult').innerHTML=`<b>${html(out.band)} · ${out.score}/100</b><br>${html(out.details.join(' ')||'No configured markers found in this simulated check.')}<br><span class="section-caption">${html(out.limitations)}</span>`;state.current.attacker=out;});
-  $('stressCandidate').addEventListener('click',async()=>{const raw=$('promptInput').value.trim();if(!raw){toast('Load synthetic text first.',true);return;}const r=DecoyPrivacy.generateCandidates(raw,{...options(),forceFail:true});state.current={raw,entities:r.attempts[0].transform.entities,attempts:r.attempts,result:r,risk:estimateRisk(r.attempts[0].transform.entities)};renderScan(state.current);renderCandidate(r);await createReviewCase();await recordOperation({entityCount:state.current.entities.length,riskEstimate:state.current.risk,transformCount:0,status:'REVIEW_PENDING'});renderGraph(state.current.entities);toast('Stress simulation generated three failed candidates and queued a review case.');});
+  $('stressCandidate').addEventListener('click',async()=>{
+    try{
+      const request=await createLocalSecurityRequest();
+      const unsafe='Synthetic stress-test payload with residual test@example.test';
+      let finalError;
+      for(let attempt=0;attempt<3;attempt++){
+        try{
+          await DecoySecurityWorkflow.approveTransformedPayload(api,request.context.requestId,unsafe,[],[]);
+          throw new Error('The synthetic unsafe payload unexpectedly passed backend validation.');
+        }catch(error){
+          if(error.message.includes('unexpectedly passed'))throw error;
+          finalError=error;
+        }
+      }
+      const status=await api(`/api/security/requests/${encodeURIComponent(request.context.requestId)}`);
+      if(status.state!=='BLOCKED'||status.attemptCount!==3)throw new Error('The stress test did not produce a persistent security block.');
+      state.current={raw:'Synthetic security stress test',entities:[],attempts:[],result:{status:'blocked',candidate:null,attempts:[]},risk:0,requestContext:request.context,assigner:request.assigner,backendApproved:false,securityBlocked:true};
+      $('candidateState').textContent='BLOCKED · REVIEW REQUIRED';
+      $('candidateState').className='tag red';
+      $('decoyOutput').textContent='Synthetic unsafe payload rejected; this request is blocked.';
+      $('decoyOutput').classList.remove('placeholder');
+      $('payloadPreview').textContent='No payload can be sent.';
+      $('payloadPreview').classList.add('placeholder');
+      $('submitMock').disabled=true;
+      $('restoreResponse').disabled=true;
+      $('responseInput').disabled=true;
+      $('payloadStatus').textContent='Persistent backend block after three failed validations.';
+      $('validationResult').className='validation-box fail';
+      $('validationResult').textContent=`Request blocked after three backend validation failures. ${finalError?.message||''}`;
+      toast('Three real backend validation failures created a persistent block and review case.',true);
+    }catch(error){toast(`Security stress test failed: ${error.message}`,true);}
+  });
   function renderGraph(entities){const counts={};for(const e of entities)counts[e.type]=(counts[e.type]||0)+1;const list=Object.entries(counts).slice(0,5);const markup=list.length?list.map((x,i)=>`${i?'<span class="graph-edge"></span>':''}<div class="graph-node">${html(x[0])}<small>${x[1]} local finding${x[1]===1?'':'s'}</small></div>`).join(''):'<div class="graph-empty">No entity types to display in the local graph.</div>';$('relationGraph').innerHTML=markup;if($('largeGraph'))$('largeGraph').innerHTML=markup;}
   function renderRiskBreakdown(){const entities=state.current?.entities||[];const levels=[['Direct identifiers',entities.filter(e=>['EMAIL','PHONE','US_SSN','ACCOUNT_ID'].includes(e.type)).length],['Quasi-identifiers',entities.filter(e=>['UK_POSTCODE','US_ZIP','REGION','DATE'].includes(e.type)).length],['Organization/context',entities.filter(e=>['ORGANIZATION','ORG_DICTIONARY','CONTEXTUAL_PERSON'].includes(e.type)).length]];$('riskBreakdown').innerHTML=levels.map(([n,v])=>`<div class="summary-row"><span>${n}</span><b>${v} · local detections</b></div>`).join('');}
   $('downloadReport').addEventListener('click',()=>{const report={product:'Decoy Twin v2',mode:'local prototype',generatedAt:new Date().toISOString(),riskEstimate:state.current?.risk??null,entityCount:state.current?.entities.length??null,attackerEvaluation:state.current?.attacker??null,rawPromptIncluded:false,providerEvaluation:'not performed',warning:'Heuristic estimates are not a guarantee.'};download('decoy-twin-report.json',JSON.stringify(report,null,2));});

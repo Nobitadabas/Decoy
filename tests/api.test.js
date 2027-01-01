@@ -44,10 +44,10 @@ test('API enforces same-origin, sessions, RBAC, bounded metadata, mock payload d
   assert.equal(r.res.status,201);
   const sentinel='SYNTHETIC-DECOY-PAYLOAD-NOT-PERSISTED-77';
   r=await request('/api/mock-plane/submit',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({approved:true,approvedContext:sentinel,entityCount:2,riskEstimate:25,transformCount:1})});
-  assert.equal(r.res.status,202);assert.equal(r.body.payloadStored,false);assert.equal(r.body.providerCalled,false);
+  assert.equal(r.res.status,400);assert.equal(r.body.error.code,'VALIDATION_ERROR');
   const stored=JSON.stringify({ops:db.prepare('SELECT * FROM operations').all(),audits:db.prepare('SELECT * FROM audit_logs').all(),reviews:db.prepare('SELECT * FROM review_cases').all()});
   assert.doesNotMatch(stored,new RegExp(sentinel));
-  assert.match(stored,/MOCK_ACCEPTED/);
+  assert.doesNotMatch(stored,/MOCK_ACCEPTED/);
   r=await request('/api/mock-plane/submit',{method:'POST',headers:{Cookie:employee,Origin:'https://elsewhere.invalid','X-Decoy-Request':'1','Content-Type':'application/json'},body:JSON.stringify({approved:true,approvedContext:'synthetic',entityCount:0,riskEstimate:0,transformCount:0})});
   assert.equal(r.res.status,403);assert.equal(r.body.error.code,'CROSS_ORIGIN_REJECTED');
   r=await request('/api/review-cases',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({reason:'Three candidates failed local validation',attemptCount:2})});
@@ -85,9 +85,13 @@ test('frontend has no provider secrets and restrictive same-origin security head
 
 test('Nebius live boundary accepts tokenised input and rejects raw or mapping-bearing input',async()=>{
   const employee=await login('employee','employee-demo');
-  const requestId=crypto.randomUUID();
-  let r=await request('/api/security/requests',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId})});
+  let r=await request('/api/security/requests',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:'{}'});
   assert.equal(r.res.status,201);
+  const requestId=r.body.requestId;
+  const token=`[PERSON_${requestId.replaceAll('-','').toUpperCase()}_001]`;
+  const approvedContext=`Organization A reported ${token}.`;
+  r=await request('/api/security/pre-send',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,transformedContext:approvedContext,tokenManifest:[{token,type:'PERSON'}],detectionTypes:[]})});
+  assert.equal(r.res.status,200);
 
   process.env.NEBIUS_API_KEY='test-api-key';
   process.env.NEBIUS_MODEL='test/model';
@@ -95,18 +99,17 @@ test('Nebius live boundary accepts tokenised input and rejects raw or mapping-be
   const nativeFetch=globalThis.fetch;
   globalThis.fetch=async(url,options)=>{
     if(String(url).startsWith(base)) return nativeFetch(url,options);
-    return new Response(JSON.stringify({model:'test/model',choices:[{message:{role:'assistant',content:'Organization A reported [IDENTIFIER_01].'}}]}),{status:200,headers:{'Content-Type':'application/json'}});
+    return new Response(JSON.stringify({model:'test/model',choices:[{message:{role:'assistant',content:`Organization A reported ${token}.`}}]}),{status:200,headers:{'Content-Type':'application/json'}});
   };
   try{
-    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext:'Organization A reported [IDENTIFIER_01].',requestTokens:['[IDENTIFIER_01]'],retrievalEnabled:false})});
+    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext:approvedContext,detectionTypes:[],retrievalEnabled:false})});
     assert.equal(r.res.status,200);
     assert.equal(r.body.status,'NEBIUS_ACCEPTED');
     assert.equal(r.body.payloadStored,false);
     assert.equal(r.body.providerCalled,true);
-    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext:'Rahul Sharma demo@example.test',requestTokens:['[PERSON_01]'],retrievalEnabled:false})});
+    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext:'Rahul Sharma demo@example.test',detectionTypes:[],retrievalEnabled:false})});
     assert.equal(r.res.status,422);
-    assert.equal(r.body.reasonCode,'RESIDUAL_SENSITIVE_DATA');
-    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext:'[PERSON_01]',requestTokens:['[PERSON_01]'],retrievalEnabled:false,mappings:{'[PERSON_01]':'Rahul Sharma'}})});
+    r=await request('/api/providers/nebius/chat',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({requestId,approved:true,approvedContext:'[PERSON_01]',detectionTypes:[],retrievalEnabled:false,mappings:{'[PERSON_01]':'Rahul Sharma'}})});
     assert.equal(r.res.status,400);
   }finally{
     globalThis.fetch=nativeFetch;
