@@ -43,10 +43,10 @@ test('API enforces same-origin, sessions, RBAC, bounded metadata, mock payload d
   assert.equal(r.res.status,201);
   const sentinel='SYNTHETIC-DECOY-PAYLOAD-NOT-PERSISTED-77';
   r=await request('/api/mock-plane/submit',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({approved:true,approvedContext:sentinel,entityCount:2,riskEstimate:25,transformCount:1})});
-  assert.equal(r.res.status,202);assert.equal(r.body.payloadStored,false);assert.equal(r.body.providerCalled,false);
+  assert.equal(r.res.status,400);assert.equal(r.body.error.code,'VALIDATION_ERROR');
   const stored=JSON.stringify({ops:db.prepare('SELECT * FROM operations').all(),audits:db.prepare('SELECT * FROM audit_logs').all(),reviews:db.prepare('SELECT * FROM review_cases').all()});
   assert.doesNotMatch(stored,new RegExp(sentinel));
-  assert.match(stored,/MOCK_ACCEPTED/);
+  assert.doesNotMatch(stored,/MOCK_ACCEPTED/);
   r=await request('/api/mock-plane/submit',{method:'POST',headers:{Cookie:employee,Origin:'https://elsewhere.invalid','X-Decoy-Request':'1','Content-Type':'application/json'},body:JSON.stringify({approved:true,approvedContext:'synthetic',entityCount:0,riskEstimate:0,transformCount:0})});
   assert.equal(r.res.status,403);assert.equal(r.body.error.code,'CROSS_ORIGIN_REJECTED');
   r=await request('/api/review-cases',{method:'POST',mutate:true,headers:{Cookie:employee,'Content-Type':'application/json'},body:JSON.stringify({reason:'Three candidates failed local validation',attemptCount:2})});
