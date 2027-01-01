@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const { SqliteSessionStore, verifyPassword } = require('./db');
 const { providerStatus, isAllowedOfficialUrl } = require('./providers');
 const { chatWithNebius, ProviderCallError } = require('./nebius');
-const { searchTavily, buildRetrievalQuery, RetrievalError } = require('./tavily');
+const { searchTavily, RetrievalError } = require('./tavily');
 const {
   preSendValidation,
   postResponseValidation,
@@ -24,7 +24,7 @@ function createApp({db}) {
     res.set('X-Content-Type-Options','nosniff');
     res.set('Referrer-Policy','no-referrer');
     res.set('X-Frame-Options','DENY');
-    res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+    res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:5055; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
     next();
   });
   app.use(express.json({limit:'10kb',strict:true}));
@@ -45,7 +45,6 @@ function createApp({db}) {
   };
   const error=(res,status,code,message,details)=>res.status(status).json({error:{code,message,...(details?{details}:{})}});
   const exactKeys=(body,keys)=>body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).every(k=>keys.includes(k))&&keys.every(k=>Object.hasOwn(body,k));
-  const exactOptionalKeys=(body,required,optional)=>body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).every(k=>required.includes(k)||optional.includes(k))&&required.every(k=>Object.hasOwn(body,k));
   const boundedInt=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
   const hasSecurityBlock=userId=>Boolean(db.prepare("SELECT id FROM security_requests WHERE user_id=? AND state='BLOCKED' LIMIT 1").get(userId));
   const atomic=operation=>{
@@ -171,7 +170,7 @@ function createApp({db}) {
     if(request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
     if(hasSecurityBlock(req.session.user.id))return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before response processing.');
     if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','This request is blocked pending authorised review.');
-    if(request.state!=='SUBMITTED'||request.submission_count!==1)return error(res,409,'RESPONSE_NOT_EXPECTED','A submitted, security-approved request is required.');
+    if(request.state!=='APPROVED'||request.submission_count!==1)return error(res,409,'RESPONSE_NOT_EXPECTED','A submitted, security-approved request is required.');
     const tokenManifest=JSON.parse(request.token_manifest_json||'[]');
     const result=postResponseValidation(req.body.responseContext,tokenManifest,req.body.detectionTypes);
     if(!result.passed){
@@ -183,8 +182,8 @@ function createApp({db}) {
       const current=db.prepare('SELECT state,submission_count FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
       if(!current||current.state==='BLOCKED')return 'BLOCKED';
       if(hasSecurityBlock(req.session.user.id))return 'BLOCKED';
-      if(current.state!=='SUBMITTED'||current.submission_count!==1)return 'STATE_CHANGED';
-      const update=db.prepare("UPDATE security_requests SET response_digest=?,response_validated=1 WHERE id=? AND user_id=? AND state='SUBMITTED' AND submission_count=1")
+      if(current.state!=='APPROVED'||current.submission_count!==1)return 'STATE_CHANGED';
+      const update=db.prepare("UPDATE security_requests SET response_digest=?,response_validated=1 WHERE id=? AND user_id=? AND state='APPROVED' AND submission_count=1")
         .run(responseDigest,request.id,req.session.user.id);
       if(update.changes!==1)return 'STATE_CHANGED';
       recordValidation(db,{requestId:request.id,userId:req.session.user.id,stage:'POST_RESPONSE',outcome:'PASS',risk:result.risk,reasonCode:null,attemptCount:request.attempt_count});
@@ -203,11 +202,11 @@ function createApp({db}) {
     if(request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Only the owning user can restore this request.');
     if(hasSecurityBlock(req.session.user.id))return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before restoration.');
     if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','Blocked requests require authorised review.');
-    if(request.state!=='SUBMITTED'||request.response_validated!==1||request.response_digest!==req.body.responseDigest)return error(res,409,'RESPONSE_NOT_VALIDATED','The exact response must pass validation before restoration.');
+    if(request.state!=='APPROVED'||request.response_validated!==1||request.response_digest!==req.body.responseDigest)return error(res,409,'RESPONSE_NOT_VALIDATED','The exact response must pass validation before restoration.');
     const authorized=atomic(()=>{
       const current=db.prepare('SELECT state,response_validated,response_digest,attempt_count FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
       if(hasSecurityBlock(req.session.user.id)||current?.state==='BLOCKED')return 'BLOCKED';
-      if(!current||current.state!=='SUBMITTED'||current.response_validated!==1||current.response_digest!==req.body.responseDigest)return 'INVALID';
+      if(!current||current.state!=='APPROVED'||current.response_validated!==1||current.response_digest!==req.body.responseDigest)return 'INVALID';
       recordValidation(db,{requestId:request.id,userId:req.session.user.id,stage:'RESTORE',outcome:'PASS',risk:'LOW',reasonCode:null,attemptCount:current.attempt_count});
       audit(req.session.user.id,'restoration.authorized',request.id,{restorationStatus:'AUTHORIZED',role:req.session.user.role});
       return 'AUTHORIZED';
@@ -264,23 +263,20 @@ function createApp({db}) {
     const operations=db.prepare('SELECT COUNT(*) n,COALESCE(SUM(entity_count),0) entities,COALESCE(AVG(risk_estimate),0) risk,COALESCE(SUM(transform_count),0) transforms FROM operations').get();
     const reviews=db.prepare("SELECT COUNT(*) n FROM review_cases WHERE status='PENDING'").get().n;
     const rows=db.prepare('SELECT id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes FROM operations ORDER BY created_at DESC LIMIT 50').all();
-    const riskBreakdown=db.prepare('SELECT COALESCE(SUM(direct_identifier_count),0) directIdentifiers,COALESCE(SUM(quasi_identifier_count),0) quasiIdentifiers,COALESCE(SUM(context_identifier_count),0) contextIdentifiers FROM operations').get();
-    res.json({totals:{...operations,pendingReviews:reviews},operations:rows,riskBreakdown});
+    res.json({totals:{...operations,pendingReviews:reviews},operations:rows});
   });
   app.get('/api/employees',role('ADMIN'),(req,res)=>res.json({employees:db.prepare('SELECT id,username,display_name,role,active,created_at FROM users ORDER BY id').all()}));
   app.post('/api/operations',mutation,auth,(req,res)=>{
     const keys=['entityCount','riskEstimate','transformCount','status','payloadBytes'];
-    const optional=['directIdentifierCount','quasiIdentifierCount','contextIdentifierCount'];
-    if(!exactOptionalKeys(req.body,keys,optional)||!boundedInt(req.body.entityCount,0,500)||!boundedInt(req.body.riskEstimate,0,100)||!boundedInt(req.body.transformCount,0,500)||!['LOCAL_ONLY','MOCK_ACCEPTED','REVIEW_PENDING'].includes(req.body.status)||!boundedInt(req.body.payloadBytes,0,6000)||!boundedInt(req.body.directIdentifierCount??0,0,500)||!boundedInt(req.body.quasiIdentifierCount??0,0,500)||!boundedInt(req.body.contextIdentifierCount??0,0,500))return error(res,400,'VALIDATION_ERROR','Operation must contain bounded metadata only; prompt and payload fields are not accepted.');
+    if(!exactKeys(req.body,keys)||!boundedInt(req.body.entityCount,0,500)||!boundedInt(req.body.riskEstimate,0,100)||!boundedInt(req.body.transformCount,0,500)||!['LOCAL_ONLY','MOCK_ACCEPTED','REVIEW_PENDING'].includes(req.body.status)||!boundedInt(req.body.payloadBytes,0,6000))return error(res,400,'VALIDATION_ERROR','Operation must contain bounded metadata only; prompt and payload fields are not accepted.');
     const opId=id(),created=new Date().toISOString();
-    db.prepare('INSERT INTO operations(id,user_id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes,direct_identifier_count,quasi_identifier_count,context_identifier_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(opId,req.session.user.id,created,req.body.entityCount,req.body.riskEstimate,req.body.transformCount,req.body.status,req.body.payloadBytes,req.body.directIdentifierCount??0,req.body.quasiIdentifierCount??0,req.body.contextIdentifierCount??0);
+    db.prepare('INSERT INTO operations(id,user_id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes) VALUES(?,?,?,?,?,?,?,?)').run(opId,req.session.user.id,created,req.body.entityCount,req.body.riskEstimate,req.body.transformCount,req.body.status,req.body.payloadBytes);
     audit(req.session.user.id,'operation.recorded',opId,{entityCount:req.body.entityCount,status:req.body.status});
     res.status(201).json({id:opId,createdAt:created,status:req.body.status});
   });
   app.post('/api/mock-plane/submit',mutation,auth,(req,res)=>{
     const keys=['approved','approvedContext','entityCount','riskEstimate','transformCount','requestId'];
-    const optional=['directIdentifierCount','quasiIdentifierCount','contextIdentifierCount'];
-    if(!exactOptionalKeys(req.body,keys,optional)||req.body.approved!==true||typeof req.body.approvedContext!=='string'||req.body.approvedContext.length<1||req.body.approvedContext.length>5000||!boundedInt(req.body.entityCount,0,500)||!boundedInt(req.body.riskEstimate,0,100)||!boundedInt(req.body.transformCount,0,500)||typeof req.body.requestId!=='string'||!boundedInt(req.body.directIdentifierCount??0,0,500)||!boundedInt(req.body.quasiIdentifierCount??0,0,500)||!boundedInt(req.body.contextIdentifierCount??0,0,500))return error(res,400,'VALIDATION_ERROR','Only an explicitly approved transformed context with bounded metadata and a security request ID is accepted.');
+    if(!exactKeys(req.body,keys)||req.body.approved!==true||typeof req.body.approvedContext!=='string'||req.body.approvedContext.length<1||req.body.approvedContext.length>5000||!boundedInt(req.body.entityCount,0,500)||!boundedInt(req.body.riskEstimate,0,100)||!boundedInt(req.body.transformCount,0,500)||typeof req.body.requestId!=='string')return error(res,400,'VALIDATION_ERROR','Only an explicitly approved transformed context with bounded metadata and a security request ID is accepted.');
     const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(req.body.requestId);
     if(!request)return error(res,404,'NOT_FOUND','Security request not found.');
     if(request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
@@ -305,8 +301,8 @@ function createApp({db}) {
       const current=db.prepare('SELECT state,submission_count,approved_payload_hash FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
       if(hasSecurityBlock(req.session.user.id))throw new Error('REQUEST_BLOCKED');
       if(!current||current.state!=='APPROVED'||current.submission_count!==0||current.approved_payload_hash!==payloadHash)throw new Error('APPROVAL_CHANGED');
-      db.prepare("UPDATE security_requests SET state='SUBMITTED',submission_count=1,submitted_at=? WHERE id=?").run(created,request.id);
-      db.prepare('INSERT INTO operations(id,user_id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes,direct_identifier_count,quasi_identifier_count,context_identifier_count) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(opId,req.session.user.id,created,req.body.entityCount,req.body.riskEstimate,req.body.transformCount,'MOCK_ACCEPTED',bytes,req.body.directIdentifierCount??0,req.body.quasiIdentifierCount??0,req.body.contextIdentifierCount??0);
+      db.prepare('UPDATE security_requests SET submission_count=1,submitted_at=? WHERE id=?').run(created,request.id);
+      db.prepare('INSERT INTO operations(id,user_id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes) VALUES(?,?,?,?,?,?,?,?)').run(opId,req.session.user.id,created,req.body.entityCount,req.body.riskEstimate,req.body.transformCount,'MOCK_ACCEPTED',bytes);
       audit(req.session.user.id,'mock_plane.accepted_metadata_only',opId,{bytes,entityCount:req.body.entityCount,requestId:request.id});
       db.exec('COMMIT');
     } catch(caught) {
@@ -326,27 +322,7 @@ function createApp({db}) {
     if(!request||request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
     if(hasSecurityBlock(req.session.user.id))return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before submission.');
     if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','This request is blocked pending authorised review.');
-    if(request.state==='APPROVED'&&request.submission_count===0&&request.approved_payload_hash){
-      const reserved=atomic(()=>{
-        const current=db.prepare('SELECT state,submission_count,approved_payload_hash,provider_call_status FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
-        if(!current||current.state!=='APPROVED'||current.submission_count!==0||current.approved_payload_hash!==request.approved_payload_hash)return 'STATE_CHANGED';
-        const update=db.prepare("UPDATE security_requests SET state='SUBMITTED',submission_count=1,submitted_at=?,provider_call_status='IN_PROGRESS' WHERE id=? AND user_id=? AND state='APPROVED' AND submission_count=0")
-          .run(new Date().toISOString(),request.id,req.session.user.id);
-        return update.changes===1?'RESERVED':'STATE_CHANGED';
-      });
-      if(reserved!=='RESERVED')return error(res,409,'APPROVAL_CHANGED','The approved request state changed; validate it again.');
-    }else if(request.state==='SUBMITTED'&&request.submission_count===1&&request.provider_call_status==='FAILED'){
-      const retried=atomic(()=>{
-        const current=db.prepare('SELECT state,submission_count,approved_payload_hash,provider_call_status FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
-        if(!current||current.state!=='SUBMITTED'||current.submission_count!==1||current.approved_payload_hash!==request.approved_payload_hash||current.provider_call_status!=='FAILED')return 'STATE_CHANGED';
-        const update=db.prepare("UPDATE security_requests SET provider_call_status='IN_PROGRESS' WHERE id=? AND user_id=? AND state='SUBMITTED' AND submission_count=1 AND provider_call_status='FAILED'")
-          .run(request.id,req.session.user.id);
-        return update.changes===1?'RETRYING':'STATE_CHANGED';
-      });
-      if(retried!=='RETRYING')return error(res,409,'APPROVAL_CHANGED','The provider request state changed; validate it again.');
-    }else if(request.state==='SUBMITTED'&&request.submission_count===1&&['IN_PROGRESS','SUCCEEDED'].includes(request.provider_call_status)){
-      return error(res,409,'REQUEST_ALREADY_SUBMITTED','This provider request has already been submitted.');
-    }else{
+    if(request.state!=='APPROVED'||request.submission_count!==0||!request.approved_payload_hash){
       const outcome=failSecurityRequest(request,req.session.user.id,'PRE_SEND','APPROVAL_REQUIRED');
       return res.status(outcome.blocked?423:422).json({error:{code:outcome.blocked?'REQUEST_BLOCKED':'PRE_SEND_VALIDATION_FAILED',message:'A request-scoped pre-send approval is required.',attemptCount:outcome.attemptCount}});
     }
@@ -360,21 +336,33 @@ function createApp({db}) {
       const outcome=failSecurityRequest(request,req.session.user.id,'PRE_SEND',reason,pre.risk);
       return res.status(outcome.blocked?423:422).json({requestId:request.id,stage:'PRE_SEND',validationStatus:'FAIL',reasonCode:reason,attemptCount:outcome.attemptCount,blocked:outcome.blocked});
     }
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const current=db.prepare('SELECT state,submission_count,approved_payload_hash FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
+      if(!current||current.state!=='APPROVED'||current.submission_count!==0||current.approved_payload_hash!==payloadHash){
+        db.exec('ROLLBACK');
+        return error(res,409,'APPROVAL_CHANGED','The approved request state changed; validate it again.');
+      }
+      db.prepare('UPDATE security_requests SET submission_count=1,submitted_at=? WHERE id=?').run(new Date().toISOString(),request.id);
+      db.exec('COMMIT');
+    }catch{
+      try{db.exec('ROLLBACK');}catch{}
+      throw new Error('Unable to reserve the approved provider submission.');
+    }
+
     let retrieved=[];
     if(req.body.retrievalEnabled){
       try{
-        const retrieval=await searchTavily(buildRetrievalQuery(req.body.approvedContext));
+        const retrieval=await searchTavily(req.body.approvedContext.slice(0,500));
         if(retrieval.rejected){
           const outcome=failSecurityRequest(request,req.session.user.id,'PRE_SEND',retrieval.reasonCode);
           audit(req.session.user.id,'security_validation.failed',request.id,{stage:'RETRIEVAL',risk:'HIGH',attemptCount:outcome.attemptCount,outcome:outcome.code});
-          db.prepare("UPDATE security_requests SET provider_call_status='FAILED' WHERE id=?").run(request.id);
           return res.status(422).json({requestId:request.id,stage:'RETRIEVAL',validationStatus:'FAIL',reasonCode:retrieval.reasonCode,attemptCount:outcome.attemptCount,blocked:outcome.blocked});
         }
         retrieved=retrieval.results;
         audit(req.session.user.id,'tavily.results.accepted',request.id,{resultCount:retrieved.length,officialDomainOnly:true});
       }catch(retrievalError){
         audit(req.session.user.id,'tavily.lookup.failed',request.id,{reasonCode:retrievalError.code||'RETRIEVAL_FAILED'});
-        db.prepare("UPDATE security_requests SET provider_call_status='FAILED' WHERE id=?").run(request.id);
         return error(res,retrievalError.status||502,retrievalError.code||'RETRIEVAL_FAILED','Official-domain retrieval failed.');
       }
     }
@@ -391,16 +379,14 @@ function createApp({db}) {
     }catch(providerError){
       recordValidation(db,{requestId:request.id,userId:req.session.user.id,stage:'POST_RESPONSE',outcome:'TEMP_ERROR',risk:'LOW',reasonCode:providerError.code||'PROVIDER_FAILED',attemptCount:request.attempt_count});
       audit(req.session.user.id,'nebius.request.failed',request.id,{reasonCode:providerError.code||'PROVIDER_FAILED',retryable:Boolean(providerError.retryable)});
-      db.prepare("UPDATE security_requests SET provider_call_status='FAILED' WHERE id=?").run(request.id);
       return error(res,providerError.status||502,providerError.code||'PROVIDER_FAILED','The external provider request failed.');
     }
 
-    db.prepare("UPDATE security_requests SET provider_call_status='SUCCEEDED' WHERE id=?").run(request.id);
     const post=postResponseValidation(providerResult.text,manifest,req.body.detectionTypes);
     if(!post.passed){
       const outcome=failSecurityRequest(request,req.session.user.id,'POST_RESPONSE',post.reasonCode,post.risk);
       audit(req.session.user.id,'security_validation.failed',request.id,{stage:'POST_RESPONSE',risk:post.risk,attemptCount:outcome.attemptCount,outcome:outcome.code});
-      return res.status(outcome.blocked?423:422).json({requestId:request.id,stage:'POST_RESPONSE',validationStatus:'FAIL',reasonCode:post.reasonCode,attemptCount:outcome.attemptCount,blocked:outcome.blocked,responseContext:providerResult.text});
+      return res.status(outcome.blocked?423:422).json({requestId:request.id,stage:'POST_RESPONSE',validationStatus:'FAIL',reasonCode:post.reasonCode,attemptCount:outcome.attemptCount,blocked:outcome.blocked});
     }
     audit(req.session.user.id,'nebius.response.passed',request.id,{provider:'nebius',retrievalEnabled:req.body.retrievalEnabled,retrievedSources:retrieved.length});
 
@@ -412,20 +398,15 @@ function createApp({db}) {
     res.json({id:opId,status:'NEBIUS_ACCEPTED',payloadStored:false,providerCalled:true,responseContext:providerResult.text,requestId:request.id,provider:'nebius',model:providerResult.model});
   });
   app.post('/api/providers/tavily/search',mutation,auth,async(req,res)=>{
-    const keys=['requestId','approvedContext'];
-    if(!exactKeys(req.body,keys)||typeof req.body.requestId!=='string'||req.body.requestId.length<8||req.body.requestId.length>128||typeof req.body.approvedContext!=='string'||req.body.approvedContext.length<1||req.body.approvedContext.length>5000){
-      return error(res,400,'VALIDATION_ERROR','Provide a valid request ID and approved transformed context.');
+    const keys=['requestId','query'];
+    if(!exactKeys(req.body,keys)||typeof req.body.requestId!=='string'||req.body.requestId.length<8||req.body.requestId.length>128||typeof req.body.query!=='string'||req.body.query.length<3||req.body.query.length>500){
+      return error(res,400,'VALIDATION_ERROR','Provide a valid request ID and bounded retrieval query.');
     }
     const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(req.body.requestId);
     if(!request||request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
     if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','This request is blocked pending authorised review.');
     try{
-      const manifest=JSON.parse(request.token_manifest_json||'[]');
-      const payloadHash=crypto.createHash('sha256').update(req.body.approvedContext,'utf8').digest('hex');
-      if(request.approved_payload_hash!==payloadHash||!preSendValidation(req.body.approvedContext,manifest,[]).passed){
-        return error(res,409,'APPROVAL_CHANGED','The approved context changed; validate it again.');
-      }
-      const retrieval=await searchTavily(buildRetrievalQuery(req.body.approvedContext));
+      const retrieval=await searchTavily(req.body.query);
       audit(req.session.user.id,'tavily.search.completed',request.id,{officialDomainOnly:true,resultCount:retrieval.results.length,rejected:retrieval.rejected});
       if(retrieval.rejected)return res.status(422).json({status:'REJECTED',reasonCode:retrieval.reasonCode,results:[]});
       res.json({status:'OK',reasonCode:null,results:retrieval.results.map(item=>({title:item.title,url:item.url,content:item.content}) )});
