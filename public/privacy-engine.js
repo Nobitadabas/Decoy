@@ -29,7 +29,10 @@
       ['REGULATION',/\b(?:GDPR|HIPAA|CCPA|CPRA|21\s*CFR\s*Part\s*11|Article\s+\d{1,3}\s+of\s+the\s+GDPR)\b/gi,.95,'low','preserve'],
       ['STATUTORY_LIMIT',/\b(?:statutory|legal|regulatory)\s+(?:limit|cap|threshold)\s*(?:(?:of|is|was|set\s+at|equals)\s+)?(?:[$€£]\s?)?\d[\d,.]*(?:\s*(?:days?|months?|years?|percent|%))?\b/gi,.91,'medium','preserve'],
       ['REGION',/\b(?:San Francisco|New York|London|Manchester|Toronto|California|Ontario|Bavaria|Île-de-France)\b/gi,.82,'medium','generalize'],
-      ['ACCOUNT_ID',/\b(?:account|customer|employee|patient|case)[-_ ]?(?:id|number|no\.?)[ :#-]*[A-Z0-9-]{4,}\b/gi,.88,'high','pseudonymize']
+      ['ACCOUNT_ID',/\b(?:account|customer|employee|patient|case|vendor|invoice|policy)[-_ ]?(?:id|number|no\.?|ref(?:erence)?)[ :#-]*[A-Z0-9-]{4,}\b/gi,.90,'high','pseudonymize'],
+      ['FINANCIAL_VALUE',/\b(?:revenue|turnover|profit|loss|budget|valuation|salary|payroll|invoice|contract value|loan|balance)\s*(?:was|is|of|:|=)?\s*(?:(?:[$€£₹]\s?)|(?:USD|EUR|GBP|INR)\s?)?\d[\d,.]*(?:\s?(?:USD|EUR|GBP|INR|million|billion|k|m))?\b/gi,.87,'high','review'],
+      ['PROJECT_NAME',/\b(?:[Pp]roject|[Ii]nitiative|[Pp]rogramme|[Pp]rogram)\s+[A-Z][A-Za-z0-9-]*(?:\s+[A-Z][A-Za-z0-9-]*){0,2}\b/g,.84,'high','pseudonymize'],
+      ['REGULATORY_IDENTIFIER',/\b(?:ISO\s?\d{4,5}(?:-\d+)?|SOC\s?2(?:\s+Type\s?[I1]{1,2})?|PCI[- ]DSS(?:\s?v?\d(?:\.\d)*)?|NIST\s?SP\s?800[- ]\d+|21\s?CFR\s?Part\s?\d+)\b/gi,.94,'low','preserve'],
     ];
     for (const [type,rx,confidence,sensitivity,action] of rules) for (const m of text.matchAll(rx)) {
       found.push({type,name:type,label:m[0],start:m.index,end:m.index+m[0].length,confidence,sensitivity,action,recommendation:action});
@@ -81,9 +84,9 @@
   function applyEntities(text, entities, strategy='balanced', settings={}) {
     const regionToken=settings.generalizeRegions===false?'[region token]':'[region generalized]';
     const tokens = strategy==='generalize'
-      ? {EMAIL:'[email removed]',PHONE:'[contact removed]',US_SSN:'[identifier removed]',UK_POSTCODE:regionToken,US_ZIP:regionToken,REGION:regionToken,ORGANIZATION:'[organization A]',ORG_DICTIONARY:'[organization A]',CONTEXTUAL_PERSON:'[person A]',ACCOUNT_ID:'[record generalized]'}
-      : {EMAIL:'[email pseudonym]',PHONE:'+1-555-0100',US_SSN:'[identifier removed]',UK_POSTCODE:regionToken,US_ZIP:regionToken,REGION:regionToken,ORGANIZATION:'Organization A',ORG_DICTIONARY:'Organization A',CONTEXTUAL_PERSON:'Person A',ACCOUNT_ID:'Record A'};
-    const selected=entities.filter(e=>e.action!=='preserve' && e.type!=='DATE' && e.type!=='REGULATION' && e.type!=='STATUTORY_LIMIT').sort((a,b)=>b.start-a.start);
+      ? {EMAIL:'[email removed]',PHONE:'[contact removed]',US_SSN:'[identifier removed]',UK_POSTCODE:regionToken,US_ZIP:regionToken,REGION:regionToken,ORGANIZATION:'[organization A]',ORG_DICTIONARY:'[organization A]',CONTEXTUAL_PERSON:'[person A]',ACCOUNT_ID:'[record generalized]',PROJECT_NAME:'[project generalized]'}
+      : {EMAIL:'[email pseudonym]',PHONE:'+1-555-0100',US_SSN:'[identifier removed]',UK_POSTCODE:regionToken,US_ZIP:regionToken,REGION:regionToken,ORGANIZATION:'Organization A',ORG_DICTIONARY:'Organization A',CONTEXTUAL_PERSON:'Person A',ACCOUNT_ID:'Record A',PROJECT_NAME:'Project A'};
+    const selected=entities.filter(e=>e.action!=='preserve' && e.type!=='DATE' && e.type!=='REGULATION' && e.type!=='STATUTORY_LIMIT' && e.action!=='review').sort((a,b)=>b.start-a.start);
     let out=text;
     for(const e of selected) out=out.slice(0,e.start)+ (settings.tokenForEntity?settings.tokenForEntity(e):(tokens[e.type]||'[sensitive value removed]')) +out.slice(e.end);
     return out;
@@ -122,5 +125,5 @@
     }
     return {status:'blocked',candidate:null,attempts,reason:'Three candidate attempts failed local privacy/utility validation; human review required.'};
   }
-  return {detect,transform,scaleMoney,scalarFor,privacyUtilityValidate,generateCandidates,PresidioRecognizerAdapter,OFFICIAL_PRESIDIO_STATUS:'interface-only; not configured'};
+  return {detect,transform,scaleMoney,scalarFor,privacyUtilityValidate,generateCandidates,PresidioRecognizerAdapter,OFFICIAL_PRESIDIO_STATUS:'interface-only; not configured',DEFAULT_ORG_TERMS:ORG,EXTENDED_ORG_TERMS:EXTENDED};
 });

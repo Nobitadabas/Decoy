@@ -34,6 +34,17 @@ Open <http://127.0.0.1:3080>. The server binds to loopback only. To change the p
 
 Demo passwords can be overridden in `.env` before first database creation. Existing users are not silently re-seeded or have their passwords overwritten. Remove the local SQLite database only when you intend to reset this synthetic demo state.
 
+
+### Person 1 — Privacy Detection Engine additions
+
+- Added local recognizers for vendor/invoice/policy references, financial-value phrases, project/initiative names, and common regulatory identifiers (ISO, SOC 2, PCI DSS, NIST SP 800, and 21 CFR).
+- Each finding includes its entity type, exact start/end character offsets, confidence, sensitivity, and recommended action.
+- Organisation-specific terms remain editable through the existing `Privacy.detect(prompt, 'default', customTerms)` interface. Example: `Privacy.detect(prompt, 'default', ['BluePeak Logistics', 'Project Falcon'])`.
+- Financial-value phrases are marked `review` rather than blindly substituted; the existing currency transformation remains separate.
+- Added focused regression tests in `tests/person1-detection.test.js`.
+
+**Integration status:** the current `PresidioRecognizerAdapter` is still an interface placeholder. Microsoft Presidio itself is not installed or running in this JavaScript project yet; do not describe this build as a completed Presidio integration.
+
 ## What is implemented
 
 - Employee Workspace with browser-local detection and transformation, a server-issued request ID, request-scoped unique tokens, pre-send approval bound to the exact transformed payload, response validation, and authorised browser-local restoration. The prototype uses a pasted response; it does not call a live model.
@@ -50,9 +61,7 @@ Demo passwords can be overridden in `.env` before first database creation. Exist
 
 The **Local Client Plane** is browser JavaScript: raw prompts and reversible mappings are not sent to the server. Server endpoints do not accept raw-prompt or mapping fields. The **Mock External Plane** requires an owned request with successful pre-send approval, the exact approved payload hash, and a single-use submission; it uses transformed content in memory and discards it. SQLite keeps bounded security metadata and request-scoped tokens/types, not original labels or prompt mappings. A persistent per-user block prevents requests from proceeding until authorised review. There is no outbound provider call.
 
-Presidio remains interface-only. Nebius is enabled only when `NEBIUS_API_KEY` and `NEBIUS_MODEL` are configured on the server. Tavily retrieval is optional and enabled only with `TAVILY_ENABLED=true` and `TAVILY_API_KEY`.
-
-Nebius uses the official OpenAI-compatible Nebius Token Factory endpoint and receives only approved tokenised context and explicitly separated official-domain retrieval content. Tavily results are validated against the built-in HTTPS official-domain allowlist and suspicious prompt-injection content is rejected. No API keys are shipped to the frontend.
+Presidio, Nebius, and Tavily are represented by interface/status surfaces only and are **not configured**. The Tavily helper validates HTTPS URLs against a small official-domain allowlist; it does not fetch or query anything. No API keys are shipped to the frontend. Live analytics, model evaluation, and live provider success are not claimed.
 
 ## Roles and API
 
