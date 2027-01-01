@@ -43,6 +43,7 @@ Demo passwords can be overridden in `.env` before first database creation. Exist
 - Independent attacker and tenant-accumulation heuristics work on local text or synthetic/coarse metadata only. They are illustrative simulations, not actual re-identification tests.
 - Three candidate generation attempts each run privacy and utility checks. If all three fail, output is blocked and a metadata-only review case is durably created. A reviewer or admin can approve or reject it.
 - SQLite-backed migrations, salted password hashes, HTTP-only/SameSite sessions, role checks, CSRF/origin checks, input bounds, structured errors, metadata audit records, and same-origin-only API serving.
+- Request-scoped AES-GCM browser vault, authorised local restoration, pre-send/post-response validation, persistent three-failure blocking, reviewer/admin unblocking, and hash-linked audit metadata.
 - Synthetic-only data in `data/synthetic-samples.json` and the workspace sample.
 
 ## Boundary and providers

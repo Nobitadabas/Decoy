@@ -26,10 +26,11 @@ function createDatabase(file = process.env.DB_PATH || './data/decoy-twin.sqlite'
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
-  const done = db.prepare('SELECT version FROM schema_migrations WHERE version=1').get();
-  if (!done) {
-    db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrations', '001_initial.sql'), 'utf8'));
-    db.prepare('INSERT INTO schema_migrations(version) VALUES (1)').run();
+  for (const version of [1, 2]) {
+    const done = db.prepare('SELECT version FROM schema_migrations WHERE version=?').get(version);
+    if (done) continue;
+    db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrations', `${String(version).padStart(3, '0')}_${version === 1 ? 'initial' : 'person3_security'}.sql`), 'utf8'));
+    db.prepare('INSERT INTO schema_migrations(version) VALUES (?)').run(version);
   }
   const userCount = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
   if (!userCount) seedUsers(db);
