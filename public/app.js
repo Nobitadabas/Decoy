@@ -61,6 +61,22 @@
   $('regenerateButton').addEventListener('click',processPrompt);
   function estimateRisk(entities){const w={critical:35,high:22,medium:11,low:3};return Math.min(100,entities.reduce((n,e)=>n+(w[e.sensitivity]||6),0));}
   function options(){return{dictionary:$('dictionarySelect').value,scaleMoney:$('scaleToggle').checked,generalizeRegions:$('generalizeToggle').checked,customTerms:[]};}
+  async function analyzeWithPresidio(text) {
+  const response = await fetch('http://127.0.0.1:5055/analyze', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ text })
+  });
+
+  if (!response.ok) {
+    throw new Error('Presidio service failed: ' + response.status);
+  }
+
+  const data = await response.json();
+  return data.entities;
+}
   function sensitiveDetectionTypes(text) {
     return [...new Set(DecoyPrivacy.detect(text,options().dictionary,options().customTerms)
       .filter(entity=>['critical','high'].includes(entity.sensitivity)&&entity.action!=='preserve')
@@ -74,17 +90,24 @@
   async function recordOperation(data){try{const saved=await api('/api/operations',{method:'POST',body:{entityCount:data.entityCount,riskEstimate:data.riskEstimate,transformCount:data.transformCount,status:data.status,payloadBytes:data.payloadBytes||0,...entityCounts(data.entities||[])}});state.lastOperation=saved.id;}catch(err){toast(`Metadata record was not saved: ${err.message}`,true);}}
   async function processPrompt(){
     const raw=$('promptInput').value;
-    if(!raw.trim()){toast('Enter a business prompt first.',true);return;}
+    if(!raw.trim()){toast('Enter synthetic demo text first.',true);return;}
     if(state.current?.raw===raw&&state.current.securityBlocked){toast('This request is blocked pending reviewer/admin action.',true);return;}
     $('processButton').disabled=true;
     $('scanStatus').textContent='SCANNING';
     try{
+      const presidioEntities = await analyzeWithPresidio(raw);
+      console.log('Presidio detections:', presidioEntities);
       const existing=state.current?.raw===raw&&state.current.requestContext;
       const request=existing?{context:state.current.requestContext,assigner:state.current.assigner}:await createLocalSecurityRequest();
-      const detectedEntities=DecoyPrivacy.detect(raw,options().dictionary,options().customTerms);
-      const result=DecoyPrivacy.generateCandidates(raw,{
+            const detectedEntities = DecoyPrivacy.detect(raw, options().dictionary, options().customTerms);
+      const presidioTerms = presidioEntities
+        .filter(p => !detectedEntities.some(e => p.start < e.end && p.end > e.start))
+        .map(p => p.label);
+
+      const result = DecoyPrivacy.generateCandidates(raw, {
         ...options(),
         detectedEntities,
+        customTerms: [...new Set([...(options().customTerms || []), ...presidioTerms])],
         tokenForEntity:request.assigner.forEntity,
         tokenForMoney:request.assigner.forMoney
       });
