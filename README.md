@@ -16,7 +16,7 @@ From the project directory:
 
 ```sh
 cp .env.example .env
-npm install
+npm ci
 npm test
 npm start
 ```
@@ -36,7 +36,7 @@ Demo passwords can be overridden in `.env` before first database creation. Exist
 
 ## What is implemented
 
-- Employee Workspace with a browser-local detection → transformation → candidate-validation flow, proposed transformations, payload preview, and explicit mock-boundary approval.
+- Employee Workspace with browser-local detection and transformation, a server-issued request ID, request-scoped unique tokens, pre-send approval bound to the exact transformed payload, response validation, and authorised browser-local restoration. The prototype uses a pasted response; it does not call a live model.
 - Activity History, Privacy Reports, Admin Overview, Risk Monitoring, Employees, AI Tools & Policies, TwinScore Analytics, Audit Logs, Security Architecture, Shadow AI, a local Relationship Graph, provider status, and a functioning Human Review Queue.
 - Local recognizers for email, phone, SSN-like values, account references, dates, US/UK postal codes, selected regions, statutes/regulations, organization dictionary terms, and contextually-described people. Findings contain span offsets, confidence, sensitivity, action, and recommendation.
 - Money is scalar-transformed before entity substitution. A deterministic shared scalar applies to eligible monetary amounts in one prompt; dates, percentages, statutory limits, and non-currency unit counts are preserved. Amount transformations are estimates and can change downstream meaning.
@@ -48,7 +48,7 @@ Demo passwords can be overridden in `.env` before first database creation. Exist
 
 ## Boundary and providers
 
-The **Local Client Plane** is browser JavaScript: raw prompts and reversible mappings are not sent to the server. Server endpoints do not accept raw-prompt or mapping fields. The optional **Mock External Plane** accepts only an explicit approval flag, a transformed context, and bounded counters; it uses the context in memory and discards it. SQLite keeps byte count and operation metadata only. There is no outbound provider call.
+The **Local Client Plane** is browser JavaScript: raw prompts and reversible mappings are not sent to the server. Server endpoints do not accept raw-prompt or mapping fields. The **Mock External Plane** requires an owned request with successful pre-send approval, the exact approved payload hash, and a single-use submission; it uses transformed content in memory and discards it. SQLite keeps bounded security metadata and request-scoped tokens/types, not original labels or prompt mappings. A persistent per-user block prevents requests from proceeding until authorised review. There is no outbound provider call.
 
 Presidio, Nebius, and Tavily are represented by interface/status surfaces only and are **not configured**. The Tavily helper validates HTTPS URLs against a small official-domain allowlist; it does not fetch or query anything. No API keys are shipped to the frontend. Live analytics, model evaluation, and live provider success are not claimed.
 

@@ -2,6 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { initializeAuditChain } = require('./security');
 
 function hashPassword(password, salt) {
   return crypto.scryptSync(password, salt, 64).toString('hex');
@@ -26,12 +27,14 @@ function createDatabase(file = process.env.DB_PATH || './data/decoy-twin.sqlite'
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
-  for (const version of [1, 2]) {
+  for (const version of [1, 2, 3]) {
     const done = db.prepare('SELECT version FROM schema_migrations WHERE version=?').get(version);
     if (done) continue;
-    db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrations', `${String(version).padStart(3, '0')}_${version === 1 ? 'initial' : 'person3_security'}.sql`), 'utf8'));
+    const migration = ['initial', 'person3_security', 'person3_workflow'][version - 1];
+    db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrations', `${String(version).padStart(3, '0')}_${migration}.sql`), 'utf8'));
     db.prepare('INSERT INTO schema_migrations(version) VALUES (?)').run(version);
   }
+  initializeAuditChain(db);
   const userCount = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
   if (!userCount) seedUsers(db);
   return db;

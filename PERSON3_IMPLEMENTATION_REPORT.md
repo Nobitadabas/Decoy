@@ -1,81 +1,42 @@
-# Person 3 Implementation Report
+# Person 3 Security Implementation Report
 
-## Assessment
+## Scope and architecture
 
-The repository already had browser-local transformation code, metadata-only SQLite operations, four-role sessions, review queues, audit metadata, and mock-boundary approval. Person 3 gaps included an encrypted local vault, request-scoped restoration, persistent security-attempt counters, post/pre-send policy endpoints, block enforcement, and integrity-linked audit records.
+The changes complete the security workflow in the existing Node.js, Express, SQLite, browser-local vault, and four-role application. They do not add or configure a live model/provider. The UI uses a clearly labeled local mock boundary and a user-pasted response for exercising response validation and restoration.
 
-## Files created
+Raw prompts and reversible mappings remain in the browser. The server stores request state, token/type manifests, validation metadata, payload/response digests, attempt counts, review decisions, and audit metadata; it does not receive the original prompt or mapping values.
 
-- `migrations/002_person3_security.sql`
-- `src/security.js`
-- `public/vault.js`
-- `tests/security.test.js`
-- `PERSON3_IMPLEMENTATION_REPORT.md`
+## Implementation
 
-## Files modified
+- **Request-scoped workflow:** The server issues request IDs. The browser assigns deterministic request-specific tokens, reuses a token for repeated occurrences of the same entity, and avoids collisions between different entities. Token manifests contain token strings and entity types, not original labels.
+- **Pre-send gate:** Candidate approval calls `POST /api/security/pre-send`. The endpoint validates the transformed context and manifest, stores an approval digest, and associates approval with the exact request. `POST /api/mock-plane/submit` requires an owned request, that approval, a matching payload digest, and an unused submission. Legacy/unscoped submission shapes are rejected. The endpoint remains a mock boundary and makes no provider call.
+- **Post-response and restoration:** The response must pass `POST /api/security/post-response` before restoration. It checks residual sensitive patterns, unknown tokens, and tokens belonging to other requests. Restoration authorization verifies the authenticated principal, role, ownership, request status, and digest. Only then does the browser vault restore locally; the backend receives only restoration outcome metadata.
+- **Vault:** `public/vault.js` stores AES-GCM-encrypted mapping records in IndexedDB, with non-extractable per-user key material and user/request/expiry context authenticated as additional data. The current authenticated identity is checked with the backend rather than accepted from a caller-supplied user ID. Expired, unknown, malformed, cross-user, and cross-request restoration is rejected. Logout removes the local user key and records.
+- **Attempt enforcement:** Failed pre-send, submission-approval, and post-response validations use an atomic SQLite counter scoped to the request. Success does not reset failures. The third failure durably blocks the request and creates a review case. A user with a blocked request cannot create or advance other requests until review. Only reviewer/admin decisions may unblock; a frontend reset cannot clear server state.
+- **Audit integrity:** Audit events are hash-linked using canonical JSON serialization. Appends verify the chain; SQLite triggers reject ordinary updates/deletes; `GET /api/audit/integrity` exposes verification status to an authorized administrator. Audit details contain decision metadata, not prompts, mappings, or restored values.
+- **Documentation/tests:** `README.md` now documents the request-scoped flow, the mock-only boundary, and the locked install command. Security tests cover API gates, frontend orchestration, token assignment, vault behavior, persistence, reviewer/admin permissions, sensitive-value non-persistence, and audit tampering.
 
-- `src/db.js`
-- `src/app.js`
-- `public/index.html`
-- `public/app.js`
-- `README.md` was updated for the final security workflow.
+## Verification performed
 
-## Architecture
+Commands run on the final code:
 
-Raw prompts and reversible mappings remain in the browser. IndexedDB stores an AES-GCM encrypted collection per request and user. The Web Crypto key is stored as a non-extractable browser key. Original values are not included in API calls or SQLite.
+| Check | Result |
+|---|---|
+| `npm ci` | Passed; 77 packages installed, 0 reported vulnerabilities |
+| `npm test` | Passed: 31 tests, 0 failures |
+| `npm run test:unit` | Passed: 26 tests, 0 failures |
+| `npm run test:integration` | Passed: 5 tests, 0 failures |
+| Browser workflow on an in-memory local app | Passed: synthetic prompt → backend pre-send approval → mock submission → response validation → local restoration of `$2,400,000` |
+| `/api/health` during browser check | Confirmed `liveCallsEnabled: false` and `serverReceivesRawPrompts: false` |
+| `git diff --check` | Passed |
 
-The backend owns request state, attempt counters, role checks, validation metadata, review decisions, and a hash-linked audit chain. It never receives original prompts or mapping dictionaries.
+The browser exercise was performed against a local in-memory database and synthetic demo input. It was not a live provider call.
 
-## Security mechanisms
+## Limitations
 
-- AES-256-GCM vault envelope support in Node and browser Web Crypto AES-GCM.
-- Unique 12-byte browser/nonces and Node 12-byte GCM nonces.
-- Request/user ownership checks and request-scoped IndexedDB collections.
-- Expiry and explicit collection deletion.
-- Exact-token and partial-restoration handling in the browser vault.
-- Deterministic residual identifier, vault-disclosure, and response-token validation.
-- Atomic SQLite increment to three, then persistent security block.
-- Reviewer/admin unblock endpoint; employees cannot unblock.
-- Integrity hash and previous hash fields for each audit insertion.
-- Existing same-origin, CSRF marker, session, role, and bounded JSON controls preserved.
-
-## API contracts
-
-All mutation endpoints require authentication and `X-Decoy-Request: 1`.
-
-- `POST /api/security/requests` creates or returns an owned request state.
-- `GET /api/security/requests/:id` reads owned status; privileged roles may inspect metadata.
-- `POST /api/security/pre-send` validates a transformed context and increments failures.
-- `POST /api/security/post-response` validates a model response and token set.
-- `POST /api/security/restoration/authorize` authorizes browser-local restoration.
-- `POST /api/security/requests/:id/unblock` allows reviewer/admin to clear a block.
-- `POST /api/mock-plane/submit` now accepts an optional request ID and enforces request ownership/block state when supplied.
-
-Expected security responses are structured and contain request IDs, stage, validation status, risk class, reason code, attempt count, and block state. Sensitive values are omitted.
-
-## Tests
-
-Run:
-
-```sh
-npm test
-npm run test:unit
-npm run test:integration
-```
-
-The suite includes AES success/failure, nonce uniqueness, persistent block counters, residual-data checks, unknown/cross-request tokens, and existing API/RBAC/boundary tests.
-
-## Known limitations
-
-- The browser Web Crypto key and IndexedDB records are vulnerable to a compromised browser, malicious script, and XSS.
-- IndexedDB encryption protects at-rest browser data but is not a hardware-backed key vault.
-- Audit hash chaining detects ordinary tampering but cannot defend against an attacker who can modify SQLite and recompute the chain.
-- Presidio, provider calls, and live model restoration remain outside this implementation.
-- The prototype does not provide production key custody, HSM integration, hardware attestation, or certificate-based deployment security.
-
-## Team integration
-
-- Person 1: supply entity types and spans; do not send original labels or prompt text to the backend.
-- Person 2: supply the transformed text and mapping metadata; store originals only in `DecoyVault`.
-- Person 4: call pre-send validation before external approval and post-response validation before browser restoration.
-- Person 5: display request state and validation metadata only; never render plaintext mappings or audit secrets.
+- This is a local prototype, not production security. A compromised browser or same-origin XSS can access live plaintext and invoke the vault key while the application is running. Web Crypto non-extractability does not protect against malicious script executing in the page.
+- Browser storage encryption is not hardware-backed. Expiry is checked during vault operations; logout performs logical key/record deletion, not a guarantee of physical media erasure.
+- SQLite hash chaining and triggers detect ordinary event alteration, deletion, or reordering. An attacker able to alter the database and recompute the entire chain and its stored head can defeat it; the head is not anchored outside SQLite. Existing records are bootstrapped when the chain is first initialized, so integrity before that bootstrap cannot be established.
+- Organization/custom detector labels stay in the browser. The server receives only detection type categories and cannot independently verify arbitrary client-only dictionaries without receiving their sensitive labels. Built-in server-side patterns still run.
+- There is no live external provider, response fetch, Presidio service, production key custody, or security certification.
+- `npm ci` and the test suite ran with Node.js 26.15.0; `package.json` declares Node.js `>=22.15`.

@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {
   encryptAESGCM,
   decryptAESGCM,
@@ -8,7 +11,9 @@ const {
   preSendValidation,
   postResponseValidation,
   getOrCreateRequest,
-  applyFailedAttempt
+  applyFailedAttempt,
+  verifyAuditChain,
+  appendAudit
 } = require('../src/security');
 const { createDatabase } = require('../src/db');
 
@@ -35,10 +40,13 @@ test('pre-send and post-response validation detect residual data and unknown tok
   assert.equal(pre.passed, false);
   assert.ok(pre.residualCategories.includes('EMAIL'));
   assert.equal(preSendValidation('A fictional Northstar context without identifiers', []).passed, true);
-  const post = postResponseValidation('The response contains demo@example.test and [PERSON_99]', ['[PERSON_01]']);
+  const requestScope='9a6c63123f8f4f789dbc82bd8d1a55bc';
+  const knownToken=`[PERSON_${requestScope.toUpperCase()}_001]`;
+  const unknownToken=`[PERSON_${'1a6c63123f8f4f789dbc82bd8d1a55bc'.toUpperCase()}_001]`;
+  const post = postResponseValidation(`The response contains demo@example.test and ${unknownToken}`, [{ token: knownToken, type: 'PERSON' }]);
   assert.equal(post.passed, false);
-  assert.ok(post.unknownTokens.includes('[PERSON_99]'));
-  assert.equal(postResponseValidation('A fictional response with [PERSON_01]', ['[PERSON_01]']).passed, true);
+  assert.ok(post.unknownTokens.includes(unknownToken));
+  assert.equal(postResponseValidation(`A fictional response with ${knownToken}`, [{ token: knownToken, type: 'PERSON' }]).passed, true);
 });
 
 test('pre-send validation blocks prompt-injection attempts to reveal vault contents', () => {
@@ -65,5 +73,32 @@ test('request ownership and atomic three-failure blocking persist in SQLite', ()
   assert.equal(blocked.state, 'BLOCKED');
   assert.equal(blocked.attempt_count, 3);
   assert.equal(applyFailedAttempt(db, requestId, employee, 'PRE_SEND', 'HIGH', 'RESIDUAL').blocked, true);
+  db.close();
+});
+
+test('security block survives a database close and application-style reopen', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'decoy-security-state-'));
+  const filename = path.join(directory, 'security.sqlite');
+  let db = createDatabase(filename);
+  const employee = db.prepare("SELECT id FROM users WHERE username='employee'").get().id;
+  const requestId = crypto.randomUUID();
+  getOrCreateRequest(db, requestId, employee);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    applyFailedAttempt(db, requestId, employee, 'PRE_SEND', 'HIGH', 'RESIDUAL');
+  }
+  db.close();
+  db = createDatabase(filename);
+  const request = db.prepare('SELECT state,attempt_count FROM security_requests WHERE id=?').get(requestId);
+  assert.equal(request.state, 'BLOCKED');
+  assert.equal(request.attempt_count, 3);
+  assert.equal(verifyAuditChain(db).valid, true);
+  db.close();
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
+test('audit hash chain validates appended records', () => {
+  const db = createDatabase(':memory:');
+  appendAudit(db, { actorId: 1, eventType: 'security.test', details: { stage: 'PRE_SEND' } });
+  assert.equal(verifyAuditChain(db).valid, true);
   db.close();
 });

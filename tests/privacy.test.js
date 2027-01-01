@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Privacy = require('../public/privacy-engine');
+const TokenAssigner = require('../public/token-assigner');
 
 test('money uses one shared deterministic scalar before entity replacement', () => {
   const source='Acme Corporation revenue is $2,400,000 and costs are $1,200,000.';
@@ -54,4 +55,33 @@ test('email pseudonymization removes the detectable original identifier', () => 
 test('regional generalization control changes only the local replacement style', () => {
   assert.match(Privacy.transform('London',{generalizeRegions:true}).text,/region generalized/);
   assert.match(Privacy.transform('London',{generalizeRegions:false}).text,/region token/);
+});
+
+test('request-scoped tokens are unique across entities and stable for repeats', () => {
+  const requestId='9a6c6312-3f8f-4f78-9dbc-82bd8d1a55bc';
+  const assigner=TokenAssigner.create(requestId);
+  const input='Employee named Jordan Lee met Employee named Alex Kim and Employee named Jordan Lee again. Revenue was $85,000 and $85,000 and $120,000; Employee ID 458921 and Employee ID 732104.';
+  const result=Privacy.transform(input,{
+    tokenForEntity:assigner.forEntity,
+    tokenForMoney:assigner.forMoney
+  });
+  const tokens=[...result.text.matchAll(/\[[A-Z][A-Z0-9_]*\]/g)].map(match=>match[0]);
+  const uniqueTokens=new Set(tokens);
+  assert.equal(uniqueTokens.size,6);
+  assert.equal(tokens.filter(token=>token===assigner.records().find(record=>record.original==='Jordan Lee').token).length,2);
+  assert.equal(tokens.filter(token=>token===assigner.records().find(record=>record.original==='$85,000').token).length,2);
+  assert.equal(assigner.records().length,6);
+  assert.equal(new Set(assigner.records().map(record=>record.original)).size,6);
+  assert.doesNotMatch(result.text,/Jordan Lee|Alex Kim|85,000|120,000|458921|732104/);
+  assert.ok(tokens.every(token=>token.includes(requestId.replaceAll('-','').toUpperCase())));
+});
+
+test('token IDs are deterministic within one request and isolated across requests', () => {
+  const id='9a6c6312-3f8f-4f78-9dbc-82bd8d1a55bc';
+  const a=TokenAssigner.create(id);
+  const b=TokenAssigner.create(id);
+  const c=TokenAssigner.create('1a6c6312-3f8f-4f78-9dbc-82bd8d1a55bc');
+  assert.equal(a.forEntity({type:'PERSON',label:'Jordan Lee'}),b.forEntity({type:'PERSON',label:'Jordan Lee'}));
+  assert.notEqual(a.forEntity({type:'PERSON',label:'Alex Kim'}),a.forEntity({type:'PERSON',label:'Jordan Lee'}));
+  assert.notEqual(a.forEntity({type:'PERSON',label:'Jordan Lee'}),c.forEntity({type:'PERSON',label:'Jordan Lee'}));
 });

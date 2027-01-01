@@ -7,8 +7,10 @@ const {
   preSendValidation,
   postResponseValidation,
   recordValidation,
-  getOrCreateRequest,
-  applyFailedAttempt
+  applyFailedAttempt,
+  appendAudit,
+  validateTokenManifest,
+  verifyAuditChain
 } = require('./security');
 
 const ROLES = ['EMPLOYEE','ANALYST','ADMIN','REVIEWER'];
@@ -29,13 +31,7 @@ function createApp({db}) {
     store:new SqliteSessionStore(db),resave:false,saveUninitialized:false,
     cookie:{httpOnly:true,sameSite:'strict',secure:process.env.NODE_ENV==='production',maxAge:8*60*60*1000,path:'/'}
   }));
-  const audit=(actor,event,ref=null,details={})=>{
-    const createdAt=new Date().toISOString();
-    const detailsJson=JSON.stringify(details);
-    const previous=db.prepare('SELECT integrity_hash FROM audit_logs ORDER BY id DESC LIMIT 1').get()?.integrity_hash||'';
-    const integrityHash=crypto.createHash('sha256').update(previous+'|'+createdAt+'|'+String(actor||'')+'|'+event+'|'+String(ref||'')+'|'+detailsJson).digest('hex');
-    db.prepare('INSERT INTO audit_logs(created_at,actor_id,event_type,reference_id,details_json,previous_hash,integrity_hash) VALUES(?,?,?,?,?,?,?)').run(createdAt,actor||null,event,ref,detailsJson,previous,integrityHash);
-  };
+  const audit=(actor,event,ref=null,details={})=>appendAudit(db,{actorId:actor,eventType:event,referenceId:ref,details});
   const userFromSession=req=>req.session.user||null;
   const auth=(req,res,next)=>{ if(!userFromSession(req)) return error(res,401,'AUTH_REQUIRED','Sign in to continue.'); next(); };
   const role=(...allowed)=>(req,res,next)=>{ if(!userFromSession(req))return error(res,401,'AUTH_REQUIRED','Sign in to continue.'); if(!allowed.includes(req.session.user.role))return error(res,403,'FORBIDDEN','Your role cannot perform this action.'); next(); };
@@ -48,6 +44,31 @@ function createApp({db}) {
   const error=(res,status,code,message,details)=>res.status(status).json({error:{code,message,...(details?{details}:{})}});
   const exactKeys=(body,keys)=>body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).every(k=>keys.includes(k))&&keys.every(k=>Object.hasOwn(body,k));
   const boundedInt=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+  const hasSecurityBlock=userId=>Boolean(db.prepare("SELECT id FROM security_requests WHERE user_id=? AND state='BLOCKED' LIMIT 1").get(userId));
+  const atomic=operation=>{
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=operation();
+      db.exec('COMMIT');
+      return result;
+    } catch(error) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  };
+  const failSecurityRequest=(request,actor,stage,reasonCode,risk='HIGH')=>applyFailedAttempt(
+    db,request.id,actor,stage,risk,reasonCode,attempt=>{
+      if(stage==='PRE_SEND')db.prepare("UPDATE security_requests SET state=CASE WHEN state='BLOCKED' THEN 'BLOCKED' ELSE 'OPEN' END,approved_payload_hash=NULL,response_digest=NULL,response_validated=0 WHERE id=?").run(request.id);
+      if(stage==='POST_RESPONSE')db.prepare('UPDATE security_requests SET response_validated=0,response_digest=NULL WHERE id=?').run(request.id);
+      audit(actor,'security_validation.failed',request.id,{stage,risk,attemptCount:attempt.attemptCount,outcome:attempt.blocked?'BLOCKED':'FAIL'});
+      if(attempt.blocked){
+        const caseId=id();
+        db.prepare("INSERT INTO review_cases(id,created_at,created_by,reason,attempt_count,status,request_id) VALUES(?,?,?, ?,3,'PENDING',?)")
+          .run(caseId,new Date().toISOString(),actor,'Three security validation attempts failed',request.id);
+        audit(actor,'security_block.review_created',caseId,{requestId:request.id,attemptCount:3});
+      }
+    }
+  );
 
   const loginAttempts=new Map();
   app.post('/api/login',mutation,async(req,res)=>{
@@ -66,11 +87,18 @@ function createApp({db}) {
   app.post('/api/logout',mutation,auth,(req,res)=>{const uid=req.session.user.id;req.session.destroy(()=>{res.clearCookie('decoy.sid',{path:'/'});audit(uid,'logout');res.json({ok:true});});});
   app.get('/api/me',auth,(req,res)=>res.json({user:req.session.user}));
   app.post('/api/security/requests',mutation,auth,(req,res)=>{
-    if(!exactKeys(req.body,['requestId'])||typeof req.body.requestId!=='string'||req.body.requestId.length<8||req.body.requestId.length>128)return error(res,400,'VALIDATION_ERROR','Provide a valid request ID.');
-    const request=getOrCreateRequest(db,req.body.requestId,req.session.user.id);
-    if(!request)return error(res,403,'CROSS_REQUEST_DENIED','Request ID is not owned by this user.');
-    audit(req.session.user.id,'security_request.created',request.id,{role:req.session.user.role});
-    res.status(201).json({requestId:request.id,state:request.state,attemptCount:request.attempt_count,blocked:request.state==='BLOCKED'});
+    if(!exactKeys(req.body,[]))return error(res,400,'VALIDATION_ERROR','Request creation does not accept client-supplied identifiers or content.');
+    const requestId=id();
+    const now=new Date().toISOString();
+    const created=atomic(()=>{
+      if(hasSecurityBlock(req.session.user.id))return false;
+      db.prepare("INSERT INTO security_requests(id,user_id,state,attempt_count,created_at,updated_at) VALUES(?,?,'OPEN',0,?,?)").run(requestId,req.session.user.id,now,now);
+      audit(req.session.user.id,'security_request.created',requestId,{role:req.session.user.role});
+      return true;
+    });
+    if(!created)return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before starting another request.');
+    const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(requestId);
+    res.status(201).json({requestId:request.id,userId:req.session.user.id,role:req.session.user.role,state:request.state,attemptCount:request.attempt_count});
   });
   app.get('/api/security/requests/:id',auth,(req,res)=>{
     const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(req.params.id);
@@ -80,51 +108,129 @@ function createApp({db}) {
     res.json({requestId:request.id,state:request.state,attemptCount:request.attempt_count,blocked:request.state==='BLOCKED',blockedReason:request.blocked_reason?'<metadata-only>':null,updatedAt:request.updated_at});
   });
   app.post('/api/security/pre-send',mutation,auth,(req,res)=>{
-    if(!exactKeys(req.body,['requestId','transformedContext','findingTypes'])||typeof req.body.requestId!=='string'||typeof req.body.transformedContext!=='string'||!Array.isArray(req.body.findingTypes)||req.body.transformedContext.length>6000||req.body.findingTypes.length>500||req.body.findingTypes.some(v=>typeof v!=='string'||v.length>80))return error(res,400,'VALIDATION_ERROR','Provide bounded transformed-context metadata only.');
-    const request=getOrCreateRequest(db,req.body.requestId,req.session.user.id);
-    if(!request)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
+    if(!exactKeys(req.body,['requestId','transformedContext','tokenManifest','detectionTypes'])||typeof req.body.requestId!=='string'||typeof req.body.transformedContext!=='string'||!Array.isArray(req.body.tokenManifest)||!Array.isArray(req.body.detectionTypes)||req.body.transformedContext.length>6000||req.body.detectionTypes.length>500||req.body.detectionTypes.some(v=>typeof v!=='string'||v.length>80))return error(res,400,'VALIDATION_ERROR','Provide bounded transformed context, token inventory, and detection types only.');
+    const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(req.body.requestId);
+    if(!request)return error(res,404,'NOT_FOUND','Security request not found.');
+    if(request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
+    if(hasSecurityBlock(req.session.user.id))return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before validation.');
     if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','This request is blocked pending authorised review.');
-    const findings=req.body.findingTypes.map(type=>({type,label:null}));
-    const result=preSendValidation(req.body.transformedContext,findings);
+    if(request.submission_count>0)return error(res,409,'REQUEST_ALREADY_SUBMITTED','This request has already been submitted.');
+    const parsedManifest=validateTokenManifest(req.body.tokenManifest,request.id);
+    let result=parsedManifest.valid?preSendValidation(req.body.transformedContext,parsedManifest.manifest,req.body.detectionTypes):{
+      passed:false,risk:'HIGH',reasonCode:'INVALID_TOKEN_MANIFEST',residualCategories:['INVALID_TOKEN_MANIFEST']
+    };
+    const existingManifest=JSON.parse(request.token_manifest_json||'[]');
+    const manifestWasSet=request.token_manifest_set===1;
+    if(manifestWasSet&&JSON.stringify(existingManifest)!==JSON.stringify(parsedManifest.manifest)) {
+      result={passed:false,risk:'HIGH',reasonCode:'TOKEN_MANIFEST_MISMATCH',residualCategories:['TOKEN_MANIFEST_MISMATCH']};
+    }
     if(!result.passed){
-      const outcome=applyFailedAttempt(db,request.id,req.session.user.id,'PRE_SEND',result.risk,result.reasonCode);
-      audit(req.session.user.id,'security_validation.failed',request.id,{stage:'PRE_SEND',risk:result.risk,attemptCount:outcome.attemptCount,outcome:outcome.code});
-      if(outcome.attemptCount===3){
-        const caseId=id();
-        db.prepare("INSERT INTO review_cases(id,created_at,created_by,reason,attempt_count,status,request_id) VALUES(?,?,?, ?,3,'PENDING',?)").run(caseId,new Date().toISOString(),req.session.user.id,'Three security validation attempts failed',request.id);
-        audit(req.session.user.id,'security_block.review_created',caseId,{requestId:request.id,attemptCount:3});
-      }
+      const outcome=applyFailedAttempt(db,request.id,req.session.user.id,'PRE_SEND',result.risk,result.reasonCode,attempt=>{
+        if(parsedManifest.valid&&!manifestWasSet)db.prepare('UPDATE security_requests SET token_manifest_json=?,token_manifest_set=1 WHERE id=?').run(JSON.stringify(parsedManifest.manifest),request.id);
+        db.prepare("UPDATE security_requests SET state=CASE WHEN state='BLOCKED' THEN 'BLOCKED' ELSE 'OPEN' END,approved_payload_hash=NULL,response_digest=NULL,response_validated=0 WHERE id=?").run(request.id);
+        audit(req.session.user.id,'security_validation.failed',request.id,{stage:'PRE_SEND',risk:result.risk,attemptCount:attempt.attemptCount,outcome:attempt.blocked?'BLOCKED':'FAIL'});
+        if(attempt.blocked){
+          const caseId=id();
+          db.prepare("INSERT INTO review_cases(id,created_at,created_by,reason,attempt_count,status,request_id) VALUES(?,?,?, ?,3,'PENDING',?)").run(caseId,new Date().toISOString(),req.session.user.id,'Three security validation attempts failed',request.id);
+          audit(req.session.user.id,'security_block.review_created',caseId,{requestId:request.id,attemptCount:3});
+        }
+      });
       return res.status(outcome.blocked?423:422).json({requestId:request.id,stage:'PRE_SEND',validationStatus:'FAIL',risk:result.risk,reasonCode:result.reasonCode,attemptCount:outcome.attemptCount,blocked:outcome.blocked});
     }
-    recordValidation(db,{requestId:request.id,userId:req.session.user.id,stage:'PRE_SEND',outcome:'PASS',risk:result.risk,reasonCode:null,attemptCount:request.attempt_count});
-    audit(req.session.user.id,'security_validation.passed',request.id,{stage:'PRE_SEND',risk:result.risk,attemptCount:request.attempt_count});
-    res.json({requestId:request.id,stage:'PRE_SEND',validationStatus:'PASS',risk:result.risk,reasonCode:null,attemptCount:request.attempt_count,blocked:false});
+    const payloadHash=crypto.createHash('sha256').update(req.body.transformedContext,'utf8').digest('hex');
+    const approvalState=atomic(()=>{
+      const current=db.prepare('SELECT state,submission_count,token_manifest_set,token_manifest_json FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
+      if(!current)return 'NOT_FOUND';
+      if(hasSecurityBlock(req.session.user.id))return 'BLOCKED';
+      if(current.state==='BLOCKED')return 'BLOCKED';
+      if(current.submission_count>0)return 'SUBMITTED';
+      if(current.token_manifest_set===1&&current.token_manifest_json!==JSON.stringify(parsedManifest.manifest))return 'MANIFEST_MISMATCH';
+      const update=db.prepare("UPDATE security_requests SET state='APPROVED',token_manifest_json=?,token_manifest_set=1,approved_payload_hash=?,response_digest=NULL,response_validated=0 WHERE id=? AND user_id=? AND state!='BLOCKED' AND submission_count=0 AND (token_manifest_set=0 OR token_manifest_json=?)")
+        .run(JSON.stringify(parsedManifest.manifest),payloadHash,request.id,req.session.user.id,JSON.stringify(parsedManifest.manifest));
+      if(update.changes!==1)return 'STATE_CHANGED';
+      recordValidation(db,{requestId:request.id,userId:req.session.user.id,stage:'PRE_SEND',outcome:'PASS',risk:result.risk,reasonCode:null,attemptCount:request.attempt_count});
+      audit(req.session.user.id,'security_validation.passed',request.id,{stage:'PRE_SEND',risk:result.risk,attemptCount:request.attempt_count,payloadHash});
+      return 'APPROVED';
+    });
+    if(approvalState==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','This request is blocked pending authorised review.');
+    if(approvalState==='SUBMITTED')return error(res,409,'REQUEST_ALREADY_SUBMITTED','This request has already been submitted.');
+    if(approvalState==='NOT_FOUND')return error(res,404,'NOT_FOUND','Security request not found.');
+    if(approvalState!=='APPROVED'){
+      const outcome=failSecurityRequest(request,req.session.user.id,'PRE_SEND','TOKEN_MANIFEST_MISMATCH');
+      return res.status(outcome.blocked?423:422).json({requestId:request.id,stage:'PRE_SEND',validationStatus:'FAIL',risk:'HIGH',reasonCode:'TOKEN_MANIFEST_MISMATCH',attemptCount:outcome.attemptCount,blocked:outcome.blocked});
+    }
+    res.json({requestId:request.id,stage:'PRE_SEND',validationStatus:'PASS',risk:result.risk,reasonCode:null,attemptCount:request.attempt_count,blocked:false,payloadDigest:payloadHash});
   });
   app.post('/api/security/post-response',mutation,auth,(req,res)=>{
-    if(!exactKeys(req.body,['requestId','responseContext','requestTokens'])||typeof req.body.requestId!=='string'||typeof req.body.responseContext!=='string'||!Array.isArray(req.body.requestTokens)||req.body.responseContext.length>6000||req.body.requestTokens.length>500||req.body.requestTokens.some(v=>typeof v!=='string'||v.length>80))return error(res,400,'VALIDATION_ERROR','Provide bounded response and token metadata only.');
-    const request=getOrCreateRequest(db,req.body.requestId,req.session.user.id);
-    if(!request)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
+    if(!exactKeys(req.body,['requestId','responseContext','detectionTypes'])||typeof req.body.requestId!=='string'||typeof req.body.responseContext!=='string'||!Array.isArray(req.body.detectionTypes)||req.body.responseContext.length>6000||req.body.detectionTypes.length>500||req.body.detectionTypes.some(v=>typeof v!=='string'||v.length>80))return error(res,400,'VALIDATION_ERROR','Provide bounded response and detection types only.');
+    const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(req.body.requestId);
+    if(!request)return error(res,404,'NOT_FOUND','Security request not found.');
+    if(request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
+    if(hasSecurityBlock(req.session.user.id))return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before response processing.');
     if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','This request is blocked pending authorised review.');
-    const result=postResponseValidation(req.body.responseContext,req.body.requestTokens);
+    if(request.state!=='APPROVED'||request.submission_count!==1)return error(res,409,'RESPONSE_NOT_EXPECTED','A submitted, security-approved request is required.');
+    const tokenManifest=JSON.parse(request.token_manifest_json||'[]');
+    const result=postResponseValidation(req.body.responseContext,tokenManifest,req.body.detectionTypes);
     if(!result.passed){
-      const outcome=applyFailedAttempt(db,request.id,req.session.user.id,'POST_RESPONSE',result.risk,result.reasonCode);
-      audit(req.session.user.id,'security_validation.failed',request.id,{stage:'POST_RESPONSE',risk:result.risk,attemptCount:outcome.attemptCount,outcome:outcome.code});
+      const outcome=failSecurityRequest(request,req.session.user.id,'POST_RESPONSE',result.reasonCode,result.risk);
       return res.status(outcome.blocked?423:422).json({requestId:request.id,stage:'POST_RESPONSE',validationStatus:'FAIL',risk:result.risk,reasonCode:result.reasonCode,attemptCount:outcome.attemptCount,blocked:outcome.blocked});
     }
-    recordValidation(db,{requestId:request.id,userId:req.session.user.id,stage:'POST_RESPONSE',outcome:'PASS',risk:result.risk,reasonCode:null,attemptCount:request.attempt_count});
-    audit(req.session.user.id,'security_validation.passed',request.id,{stage:'POST_RESPONSE',risk:result.risk,attemptCount:request.attempt_count});
-    res.json({requestId:request.id,stage:'POST_RESPONSE',validationStatus:'PASS',risk:result.risk,reasonCode:null,attemptCount:request.attempt_count,blocked:false});
+    const responseDigest=crypto.createHash('sha256').update(req.body.responseContext,'utf8').digest('hex');
+    const responseState=atomic(()=>{
+      const current=db.prepare('SELECT state,submission_count FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
+      if(!current||current.state==='BLOCKED')return 'BLOCKED';
+      if(hasSecurityBlock(req.session.user.id))return 'BLOCKED';
+      if(current.state!=='APPROVED'||current.submission_count!==1)return 'STATE_CHANGED';
+      const update=db.prepare("UPDATE security_requests SET response_digest=?,response_validated=1 WHERE id=? AND user_id=? AND state='APPROVED' AND submission_count=1")
+        .run(responseDigest,request.id,req.session.user.id);
+      if(update.changes!==1)return 'STATE_CHANGED';
+      recordValidation(db,{requestId:request.id,userId:req.session.user.id,stage:'POST_RESPONSE',outcome:'PASS',risk:result.risk,reasonCode:null,attemptCount:request.attempt_count});
+      audit(req.session.user.id,'security_validation.passed',request.id,{stage:'POST_RESPONSE',risk:result.risk,attemptCount:request.attempt_count,responseDigest});
+      return 'VALIDATED';
+    });
+    if(responseState==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','This request is blocked pending authorised review.');
+    if(responseState!=='VALIDATED')return error(res,409,'RESPONSE_NOT_EXPECTED','Request state changed; validate the current submitted response.');
+    res.json({requestId:request.id,stage:'POST_RESPONSE',validationStatus:'PASS',risk:result.risk,reasonCode:null,attemptCount:request.attempt_count,blocked:false,responseDigest});
   });
   app.post('/api/security/restoration/authorize',mutation,auth,(req,res)=>{
-    if(!exactKeys(req.body,['requestId'])||typeof req.body.requestId!=='string')return error(res,400,'VALIDATION_ERROR','Provide a valid request ID.');
+    if(!exactKeys(req.body,['requestId','responseDigest'])||typeof req.body.requestId!=='string'||typeof req.body.responseDigest!=='string'||!/^[a-f0-9]{64}$/.test(req.body.responseDigest))return error(res,400,'VALIDATION_ERROR','Provide a valid request ID and response digest.');
     if(!['EMPLOYEE','REVIEWER','ADMIN'].includes(req.session.user.role))return error(res,403,'RESTORE_FORBIDDEN','Your role cannot perform restoration.');
     const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(req.body.requestId);
     if(!request)return error(res,404,'NOT_FOUND','Security request not found.');
-    if(req.session.user.role==='EMPLOYEE'&&request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Employees cannot restore another employee request.');
+    if(request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Only the owning user can restore this request.');
+    if(hasSecurityBlock(req.session.user.id))return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before restoration.');
     if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','Blocked requests require authorised review.');
-    recordValidation(db,{requestId:request.id,userId:req.session.user.id,stage:'RESTORE',outcome:'PASS',risk:'LOW',reasonCode:null,attemptCount:request.attempt_count});
-    audit(req.session.user.id,'restoration.authorized',request.id,{restorationStatus:'AUTHORIZED',role:req.session.user.role});
-    res.json({authorized:true,requestId:request.id,method:'LOCAL_BROWSER_VAULT',restoredResponseReturned:false});
+    if(request.state!=='APPROVED'||request.response_validated!==1||request.response_digest!==req.body.responseDigest)return error(res,409,'RESPONSE_NOT_VALIDATED','The exact response must pass validation before restoration.');
+    const authorized=atomic(()=>{
+      const current=db.prepare('SELECT state,response_validated,response_digest,attempt_count FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
+      if(hasSecurityBlock(req.session.user.id)||current?.state==='BLOCKED')return 'BLOCKED';
+      if(!current||current.state!=='APPROVED'||current.response_validated!==1||current.response_digest!==req.body.responseDigest)return 'INVALID';
+      recordValidation(db,{requestId:request.id,userId:req.session.user.id,stage:'RESTORE',outcome:'PASS',risk:'LOW',reasonCode:null,attemptCount:current.attempt_count});
+      audit(req.session.user.id,'restoration.authorized',request.id,{restorationStatus:'AUTHORIZED',role:req.session.user.role});
+      return 'AUTHORIZED';
+    });
+    if(authorized==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','The request became blocked before restoration authorization.');
+    if(authorized!=='AUTHORIZED')return error(res,409,'RESPONSE_NOT_VALIDATED','Request state changed before restoration authorization.');
+    res.json({authorized:true,requestId:request.id,userId:req.session.user.id,role:req.session.user.role,responseDigest:req.body.responseDigest,method:'LOCAL_BROWSER_VAULT',restoredResponseReturned:false});
+  });
+  app.post('/api/security/restoration/complete',mutation,auth,(req,res)=>{
+    if(!exactKeys(req.body,['requestId','responseDigest','restorationStatus','missingTokenCount'])||typeof req.body.requestId!=='string'||typeof req.body.responseDigest!=='string'||!['SUCCESS','PARTIAL','FAILED'].includes(req.body.restorationStatus)||!boundedInt(req.body.missingTokenCount,0,500))return error(res,400,'VALIDATION_ERROR','Provide bounded restoration outcome metadata.');
+    const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(req.body.requestId);
+    if(!request)return error(res,404,'NOT_FOUND','Security request not found.');
+    if(request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Only the owning user can complete restoration.');
+    if(hasSecurityBlock(req.session.user.id))return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before restoration.');
+    if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','Blocked requests cannot be restored.');
+    if(request.response_validated!==1||request.response_digest!==req.body.responseDigest)return error(res,409,'RESPONSE_NOT_VALIDATED','Restoration outcome does not match the validated response.');
+    const completed=atomic(()=>{
+      const current=db.prepare('SELECT state,response_validated,response_digest FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
+      if(hasSecurityBlock(req.session.user.id)||current?.state==='BLOCKED')return 'BLOCKED';
+      if(!current||current.response_validated!==1||current.response_digest!==req.body.responseDigest)return 'INVALID';
+      audit(req.session.user.id,'restoration.completed',request.id,{restorationStatus:req.body.restorationStatus,missingTokenCount:req.body.missingTokenCount});
+      return 'COMPLETED';
+    });
+    if(completed==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','The request became blocked before restoration was recorded.');
+    if(completed!=='COMPLETED')return error(res,409,'RESPONSE_NOT_VALIDATED','Request state changed before restoration was recorded.');
+    res.json({requestId:request.id,restorationStatus:req.body.restorationStatus,audited:true});
   });
   app.post('/api/security/requests/:id/unblock',mutation,role('REVIEWER','ADMIN'),(req,res)=>{
     if(!exactKeys(req.body,['decision','note'])||req.body.decision!=='APPROVE'||typeof req.body.note!=='string'||req.body.note.length>300)return error(res,400,'VALIDATION_ERROR','Provide an APPROVE decision and bounded note.');
@@ -132,8 +238,13 @@ function createApp({db}) {
     if(!request)return error(res,404,'NOT_FOUND','Security request not found.');
     if(request.state!=='BLOCKED')return error(res,409,'REQUEST_NOT_BLOCKED','The request is not blocked.');
     const now=new Date().toISOString();
-    db.prepare("UPDATE security_requests SET state='UNBLOCKED',attempt_count=0,updated_at=?,blocked_reason=NULL WHERE id=?").run(now,req.params.id);
-    audit(req.session.user.id,'security_request.unblocked',req.params.id,{decision:'APPROVE',reviewerRole:req.session.user.role});
+    const updated=atomic(()=>{
+      const update=db.prepare("UPDATE security_requests SET state='UNBLOCKED',attempt_count=0,updated_at=?,blocked_reason=NULL,approved_payload_hash=NULL,response_digest=NULL,response_validated=0 WHERE id=? AND state='BLOCKED'").run(now,req.params.id);
+      if(update.changes!==1)return false;
+      audit(req.session.user.id,'security_request.unblocked',req.params.id,{decision:'APPROVE',reviewerRole:req.session.user.role});
+      return true;
+    });
+    if(!updated)return error(res,409,'REQUEST_NOT_BLOCKED','The request is no longer blocked.');
     res.json({requestId:req.params.id,state:'UNBLOCKED',attemptCount:0,unblockedAt:now});
   });
   app.get('/api/health',(req,res)=>res.json({status:'local-prototype',providers:providerStatus(),serverReceivesRawPrompts:false}));
@@ -163,21 +274,41 @@ function createApp({db}) {
   });
   app.post('/api/mock-plane/submit',mutation,auth,(req,res)=>{
     const keys=['approved','approvedContext','entityCount','riskEstimate','transformCount','requestId'];
-    const hasLegacyShape=Object.keys(req.body||{}).every(k=>keys.slice(0,5).includes(k))&&keys.slice(0,5).every(k=>Object.hasOwn(req.body,k));
-    const isFullShape=Object.keys(req.body||{}).every(k=>keys.includes(k))&&keys.every(k=>Object.hasOwn(req.body,k));
-    if((!hasLegacyShape&&!isFullShape)||req.body.approved!==true||typeof req.body.approvedContext!=='string'||req.body.approvedContext.length<1||req.body.approvedContext.length>5000||!boundedInt(req.body.entityCount,0,500)||!boundedInt(req.body.riskEstimate,0,100)||!boundedInt(req.body.transformCount,0,500))return error(res,400,'VALIDATION_ERROR','Only an explicitly approved transformed context with bounded metadata is accepted.');
-    if(isFullShape){
-      if(typeof req.body.requestId!=='string'||req.body.requestId.length<8||req.body.requestId.length>128)return error(res,400,'VALIDATION_ERROR','Provide a valid request ID.');
-      const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(req.body.requestId);
-      if(!request||request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
-      if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','This request is blocked pending authorised review.');
-      const validation=preSendValidation(req.body.approvedContext,[]);
-      if(!validation.passed)return error(res,422,'PRE_SEND_VALIDATION_FAILED','The transformed context failed security validation.');
+    if(!exactKeys(req.body,keys)||req.body.approved!==true||typeof req.body.approvedContext!=='string'||req.body.approvedContext.length<1||req.body.approvedContext.length>5000||!boundedInt(req.body.entityCount,0,500)||!boundedInt(req.body.riskEstimate,0,100)||!boundedInt(req.body.transformCount,0,500)||typeof req.body.requestId!=='string')return error(res,400,'VALIDATION_ERROR','Only an explicitly approved transformed context with bounded metadata and a security request ID is accepted.');
+    const request=db.prepare('SELECT * FROM security_requests WHERE id=?').get(req.body.requestId);
+    if(!request)return error(res,404,'NOT_FOUND','Security request not found.');
+    if(request.user_id!==req.session.user.id)return error(res,403,'CROSS_REQUEST_DENIED','Request is not owned by this user.');
+    if(hasSecurityBlock(req.session.user.id))return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before submission.');
+    if(request.state==='BLOCKED')return error(res,423,'REQUEST_BLOCKED','This request is blocked pending authorised review.');
+    if(request.state!=='APPROVED'||request.submission_count!==0||!request.approved_payload_hash){
+      const outcome=failSecurityRequest(request,req.session.user.id,'PRE_SEND','APPROVAL_REQUIRED');
+      return res.status(outcome.blocked?423:422).json({error:{code:outcome.blocked?'REQUEST_BLOCKED':'PRE_SEND_VALIDATION_FAILED',message:'A request-scoped pre-send approval is required.',attemptCount:outcome.attemptCount}});
+    }
+    const manifest=JSON.parse(request.token_manifest_json||'[]');
+    const payloadHash=crypto.createHash('sha256').update(req.body.approvedContext,'utf8').digest('hex');
+    const validation=preSendValidation(req.body.approvedContext,manifest,[]);
+    if(!validation.passed||payloadHash!==request.approved_payload_hash){
+      const reason=payloadHash!==request.approved_payload_hash?'APPROVED_PAYLOAD_CHANGED':validation.reasonCode;
+      const outcome=failSecurityRequest(request,req.session.user.id,'PRE_SEND',reason);
+      return res.status(outcome.blocked?423:422).json({error:{code:outcome.blocked?'REQUEST_BLOCKED':'PRE_SEND_VALIDATION_FAILED',message:'The submitted context does not match its approved safe payload.',attemptCount:outcome.attemptCount}});
     }
     const bytes=Buffer.byteLength(req.body.approvedContext,'utf8');
     const opId=id(),created=new Date().toISOString();
-    db.prepare('INSERT INTO operations(id,user_id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes) VALUES(?,?,?,?,?,?,?,?)').run(opId,req.session.user.id,created,req.body.entityCount,req.body.riskEstimate,req.body.transformCount,'MOCK_ACCEPTED',bytes);
-    audit(req.session.user.id,'mock_plane.accepted_metadata_only',opId,{bytes,entityCount:req.body.entityCount});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const current=db.prepare('SELECT state,submission_count,approved_payload_hash FROM security_requests WHERE id=? AND user_id=?').get(request.id,req.session.user.id);
+      if(hasSecurityBlock(req.session.user.id))throw new Error('REQUEST_BLOCKED');
+      if(!current||current.state!=='APPROVED'||current.submission_count!==0||current.approved_payload_hash!==payloadHash)throw new Error('APPROVAL_CHANGED');
+      db.prepare('UPDATE security_requests SET submission_count=1,submitted_at=? WHERE id=?').run(created,request.id);
+      db.prepare('INSERT INTO operations(id,user_id,created_at,entity_count,risk_estimate,transform_count,status,payload_bytes) VALUES(?,?,?,?,?,?,?,?)').run(opId,req.session.user.id,created,req.body.entityCount,req.body.riskEstimate,req.body.transformCount,'MOCK_ACCEPTED',bytes);
+      audit(req.session.user.id,'mock_plane.accepted_metadata_only',opId,{bytes,entityCount:req.body.entityCount,requestId:request.id});
+      db.exec('COMMIT');
+    } catch(caught) {
+      try { db.exec('ROLLBACK'); } catch {}
+      if(caught.message==='REQUEST_BLOCKED')return error(res,423,'REQUEST_BLOCKED','An existing security block must be reviewed before submission.');
+      if(caught.message==='APPROVAL_CHANGED')return error(res,409,'APPROVAL_CHANGED','The approved request state changed; validate it again.');
+      throw caught;
+    }
     res.status(202).json({id:opId,status:'MOCK_ACCEPTED',payloadStored:false,providerCalled:false,message:'Mock boundary accepted approved context in memory; payload was not persisted or sent to a provider.'});
   });
   app.post('/api/review-cases',mutation,auth,(req,res)=>{
@@ -190,15 +321,30 @@ function createApp({db}) {
   app.get('/api/reviews',role('REVIEWER','ADMIN'),(req,res)=>res.json({cases:db.prepare('SELECT c.id,c.created_at,c.reason,c.attempt_count,c.status,c.resolved_at,u.username AS created_by FROM review_cases c JOIN users u ON u.id=c.created_by ORDER BY CASE c.status WHEN \'PENDING\' THEN 0 ELSE 1 END,c.created_at DESC LIMIT 100').all()}));
   app.post('/api/reviews/:id/decision',mutation,role('REVIEWER','ADMIN'),(req,res)=>{
     if(!exactKeys(req.body,['decision','note'])||!['APPROVED','REJECTED'].includes(req.body.decision)||typeof req.body.note!=='string'||req.body.note.length>300)return error(res,400,'VALIDATION_ERROR','Provide an APPROVED or REJECTED decision and a note of at most 300 characters.');
-    const current=db.prepare('SELECT status FROM review_cases WHERE id=?').get(req.params.id);
+    const current=db.prepare('SELECT status,request_id FROM review_cases WHERE id=?').get(req.params.id);
     if(!current)return error(res,404,'NOT_FOUND','Review case not found.');
     if(current.status!=='PENDING')return error(res,409,'CASE_ALREADY_RESOLVED','Review case is already resolved.');
     const now=new Date().toISOString();
-    db.prepare('UPDATE review_cases SET status=?,resolved_by=?,resolved_at=?,decision_note=? WHERE id=? AND status=\'PENDING\'').run(req.body.decision,req.session.user.id,now,req.body.note,req.params.id);
-    audit(req.session.user.id,'review_case.resolved',req.params.id,{decision:req.body.decision});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const changed=db.prepare('UPDATE review_cases SET status=?,resolved_by=?,resolved_at=?,decision_note=? WHERE id=? AND status=\'PENDING\'').run(req.body.decision,req.session.user.id,now,req.body.note,req.params.id);
+      if(changed.changes!==1)throw new Error('CASE_ALREADY_RESOLVED');
+      audit(req.session.user.id,'review_case.resolved',req.params.id,{decision:req.body.decision});
+      if(req.body.decision==='APPROVED'&&current.request_id){
+        const unblocked=db.prepare("UPDATE security_requests SET state='UNBLOCKED',attempt_count=0,updated_at=?,blocked_reason=NULL,approved_payload_hash=NULL,response_digest=NULL,response_validated=0 WHERE id=? AND state='BLOCKED'")
+          .run(now,current.request_id);
+        if(unblocked.changes===1)audit(req.session.user.id,'security_request.unblocked',current.request_id,{decision:'APPROVED',reviewCaseId:req.params.id,reviewerRole:req.session.user.role});
+      }
+      db.exec('COMMIT');
+    } catch(caught) {
+      try { db.exec('ROLLBACK'); } catch {}
+      if(caught.message==='CASE_ALREADY_RESOLVED')return error(res,409,'CASE_ALREADY_RESOLVED','Review case is already resolved.');
+      throw caught;
+    }
     res.json({id:req.params.id,status:req.body.decision,resolvedAt:now});
   });
-  app.get('/api/audit',role('ANALYST','ADMIN','REVIEWER'),(req,res)=>res.json({events:db.prepare('SELECT a.id,a.created_at,a.event_type,a.reference_id,a.details_json,u.username AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 100').all().map(a=>({...a,details:JSON.parse(a.details_json),details_json:undefined}))}));
+  app.get('/api/audit',role('ANALYST','ADMIN','REVIEWER'),(req,res)=>res.json({integrity:verifyAuditChain(db),events:db.prepare('SELECT a.id,a.created_at,a.event_type,a.reference_id,a.details_json,u.username AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 100').all().map(a=>({...a,details:JSON.parse(a.details_json),details_json:undefined}))}));
+  app.get('/api/audit/integrity',role('ADMIN'),(req,res)=>res.json(verifyAuditChain(db)));
   app.post('/api/interfaces/tavily/validate',mutation,auth,(req,res)=>{
     if(!exactKeys(req.body,['url'])||typeof req.body.url!=='string'||req.body.url.length>2048)return error(res,400,'VALIDATION_ERROR','Provide one URL.');
     const allowed=isAllowedOfficialUrl(req.body.url);
